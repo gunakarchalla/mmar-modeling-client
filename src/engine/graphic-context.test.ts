@@ -671,3 +671,208 @@ describe("graphic_gltf placement and materials", () => {
     expect((lit.material as THREE.Material).type).toBe("MeshPhongMaterial");
   });
 });
+
+describe("gc.THREE and graphic_mesh", () => {
+  it("hands vizReps the three.js library the app draws with", () => {
+    expect(graphicContext.THREE).toBe(THREE);
+  });
+
+  it("draws geometries a vizRep builds with gc.THREE, merged into the instance", async () => {
+    const classInstance = makeClassInstance();
+    fakeGlobal.globalObject.current_class_instance = classInstance;
+    await graphicContext.runVizRepFunction(`async function vizRep(gc) {
+      await gc.graphic_mesh(new gc.THREE.RingGeometry(0.4, 0.45, 32), { color: '#00ff00' });
+      await gc.graphic_mesh(new gc.THREE.CircleGeometry(0.4, 32), { color: 'red' }, 0, 0, -0.01);
+    }`);
+
+    const object = await graphicContext.drawVizRep(new THREE.Vector3(), classInstance);
+
+    const expected = new THREE.RingGeometry(0.4, 0.45, 32).getAttribute("position").count + new THREE.CircleGeometry(0.4, 32).getAttribute("position").count;
+    expect(object.geometry.getAttribute("position").count).toBe(expected);
+    const [ring, circle] = object.material as THREE.MeshBasicMaterial[];
+    expect(ring.type).toBe("MeshBasicMaterial");
+    expect(ring.color.getHexString()).toBe("00ff00");
+    expect(circle.color.getHexString()).toBe("ff0000");
+    expect(ring.side).toBe(THREE.DoubleSide);
+  });
+
+  it("places the shape at its offset and returns it", async () => {
+    const mesh = await graphicContext.graphic_mesh(new THREE.ConeGeometry(0.1, 0.3, 8), {}, 1, 2, 3);
+
+    expect(mesh.position.toArray()).toEqual([1, 2, 3]);
+    expect(Object.values(graphicContext.object3D)).toContain(mesh);
+  });
+
+  it("makes it lit, see-through or one-sided on request", async () => {
+    const mesh = await graphicContext.graphic_mesh(new THREE.BoxGeometry(1, 1, 1), { color: "blue", lit: true, opacity: 0.5, doubleSided: false });
+    const material = mesh.material as THREE.MeshPhongMaterial;
+
+    expect(material.type).toBe("MeshPhongMaterial");
+    expect(material.transparent).toBe(true);
+    expect(material.opacity).toBe(0.5);
+    expect(material.side).toBe(THREE.FrontSide);
+  });
+
+  it("keeps the material of a complete mesh and adds the offset to its position", async () => {
+    const own = new THREE.MeshStandardMaterial();
+    const given = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), own);
+    given.position.set(1, 0, 0);
+
+    const mesh = await graphicContext.graphic_mesh(given, { color: "red" }, 0.5);
+
+    expect(mesh).toBe(given);
+    expect(mesh.material).toBe(own);
+    expect(mesh.position.x).toBeCloseTo(1.5);
+  });
+
+  it("works as a relation end and as a button", async () => {
+    await drawRelation(`async function vizRep(gc) {
+      await gc.rel_graphic_line('black', 0.003, false, 0, 0, 0);
+      await gc.rel_to_object(await gc.graphic_mesh(new gc.THREE.ConeGeometry(0.1, 0.3, 16), { color: 'black' }));
+      await gc.graphic_button(await gc.graphic_mesh(new gc.THREE.CircleGeometry(0.1, 16), { color: 'red' }, 0, 0.3, 0), 'code');
+    }`);
+    const line = fakeGlobal.globalObject.updateLinesArray[0] as Line2;
+
+    expect(line.children[1].userData.boxParameter.y).toBeCloseTo(0.3);
+    expect(fakeGlobal.globalObject.buttonObjects).toHaveLength(1);
+  });
+
+  it("logs and draws nothing for something that is neither a geometry nor a mesh", async () => {
+    const mesh = await graphicContext.graphic_mesh({} as never);
+
+    expect(mesh).toBeInstanceOf(THREE.Mesh);
+    expect(Object.values(graphicContext.object3D)).toHaveLength(0);
+  });
+});
+
+describe("ready-made shapes", () => {
+  const drawn = () => Object.values(graphicContext.object3D) as THREE.Mesh[];
+  const size = (mesh: THREE.Mesh) => {
+    mesh.geometry.computeBoundingBox();
+    return mesh.geometry.boundingBox!.getSize(new THREE.Vector3());
+  };
+
+  it("draws a circle in a colour, at its offset", async () => {
+    const circle = await graphicContext.graphic_circle(0.5, "red", 1, 2, 0);
+
+    expect(circle.geometry.type).toBe("CircleGeometry");
+    expect(size(circle).x).toBeCloseTo(1);
+    expect((circle.material as THREE.MeshBasicMaterial).color.getHexString()).toBe("ff0000");
+    expect(circle.position.toArray()).toEqual([1, 2, 0]);
+    expect(drawn()).toEqual([circle]);
+  });
+
+  it("outlines a circle: black and 0.03 wide by default, just in front of it", async () => {
+    const circle = await graphicContext.graphic_circle(0.5, { color: "yellow", outline: {} }, 1, 0, 0);
+    const outline = drawn().find((mesh) => mesh !== circle)!;
+
+    expect(outline.geometry.type).toBe("RingGeometry");
+    expect(size(outline).x).toBeCloseTo(1.03);
+    expect((outline.material as THREE.MeshBasicMaterial).color.getHexString()).toBe("000000");
+    expect(outline.position.x).toBe(1);
+    expect(outline.position.z).toBeCloseTo(0.001);
+  });
+
+  it("takes an outline given as just a colour", async () => {
+    await graphicContext.graphic_circle(0.5, { outline: "blue" });
+
+    const [, outline] = drawn();
+    expect((outline.material as THREE.MeshBasicMaterial).color.getHexString()).toBe("0000ff");
+  });
+
+  it("draws a ring, and nothing for an inner radius that is not inside the outer one", async () => {
+    const ring = await graphicContext.graphic_ring(0.4, 0.5, "green");
+    expect(ring.geometry.type).toBe("RingGeometry");
+
+    await graphicContext.graphic_ring(0.5, 0.4, "green");
+    expect(drawn()).toEqual([ring]);
+  });
+
+  it("draws a cone that points at the target as a relation's to-end", async () => {
+    await drawRelation(`async function vizRep(gc) {
+      await gc.rel_graphic_line('black', 0.003, false, 0, 0, 0);
+      await gc.rel_to_object(await gc.graphic_cone(0.12, 0.35, 'black'));
+    }`);
+    const line = fakeGlobal.globalObject.updateLinesArray[0] as Line2;
+
+    expect(line.children[1].userData.boxParameter.y).toBeCloseTo(0.35);
+  });
+
+  it("draws a rounded rectangle of the given size, a texture spanning it once, and its outline", async () => {
+    const rect = await graphicContext.graphic_rounded_rect(2.4, 1.4, 0.25, { color: "#fff3c4", outline: { width: 0.06 } });
+    const uv = rect.geometry.getAttribute("uv");
+
+    expect(size(rect).x).toBeCloseTo(2.4);
+    expect(size(rect).y).toBeCloseTo(1.4);
+    expect(Math.min(...Array.from(uv.array))).toBeCloseTo(0);
+    expect(Math.max(...Array.from(uv.array))).toBeCloseTo(1);
+    const outline = drawn().find((mesh) => mesh !== rect)!;
+    expect(size(outline).x).toBeCloseTo(2.46);
+  });
+
+  it("clamps a corner radius larger than half the shorter side", async () => {
+    const pill = await graphicContext.graphic_rounded_rect(2, 1, 5, "grey");
+
+    expect(size(pill).y).toBeCloseTo(1);
+  });
+
+  it("draws a shape through its points, outlined, and nothing for fewer than three points", async () => {
+    const diamond = await graphicContext.graphic_shape(
+      [
+        [0, 1],
+        [1, 0],
+        [0, -1],
+        [-1, 0],
+      ],
+      { color: "#f6c945", outline: "black" },
+    );
+
+    expect(size(diamond).toArray()).toEqual([2, 2, 0]);
+    expect(drawn()).toHaveLength(2);
+
+    await graphicContext.graphic_shape([[0, 0], [1, 1]], "red");
+    expect(drawn()).toHaveLength(2);
+  });
+
+  it("draws a polyline as a band of the given width", async () => {
+    const line = await graphicContext.graphic_polyline([[0, 0], [2, 0]], 0.1, "black");
+
+    expect(size(line).x).toBeCloseTo(2);
+    expect(size(line).y).toBeCloseTo(0.1);
+  });
+
+  it("closes a polyline whose last point repeats its first, rounding every corner", async () => {
+    const square = await graphicContext.graphic_polyline([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]], 0.1, "black");
+
+    // The corner discs reach half the width beyond every side.
+    expect(size(square).x).toBeCloseTo(1.1);
+    expect(size(square).y).toBeCloseTo(1.1);
+  });
+
+  it("logs and draws nothing for sizes that are not positive", async () => {
+    await graphicContext.graphic_circle(0, "red");
+    await graphicContext.graphic_cone(0.1, -1, "red");
+    await graphicContext.graphic_rounded_rect(Number.NaN, 1, 0, "red");
+    await graphicContext.graphic_polyline([[0, 0], [1, 0]], 0, "red");
+
+    expect(drawn()).toHaveLength(0);
+  });
+
+  it("merges every ready-made shape of a vizRep into the instance", async () => {
+    const classInstance = makeClassInstance();
+    fakeGlobal.globalObject.current_class_instance = classInstance;
+    await graphicContext.runVizRepFunction(`async function vizRep(gc) {
+      await gc.graphic_rounded_rect(2.4, 1.4, 0.25, { color: '#fff3c4', outline: {} });
+      await gc.graphic_circle(0.2, 'red', -0.8, 0.3, 0.01);
+      await gc.graphic_ring(0.1, 0.15, 'black', 0.8, 0.3, 0.01);
+      await gc.graphic_shape([[0, 0.2], [0.2, 0], [0, -0.2], [-0.2, 0]], 'blue', 0, -0.3, 0.01);
+      await gc.graphic_polyline([[-1.2, 0], [1.2, 0]], 0.02, 'black', 0, 0, 0.01);
+      await gc.graphic_cone(0.1, 0.3, 'green', 0, 0.4, 0.01);
+    }`);
+
+    const object = await graphicContext.drawVizRep(new THREE.Vector3(), classInstance);
+
+    expect(object.geometry.groups).toHaveLength(7); // the rounded rectangle has an outline
+    expect((object.material as THREE.Material[]).length).toBe(7);
+  });
+});
