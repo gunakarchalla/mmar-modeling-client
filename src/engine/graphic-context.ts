@@ -22,6 +22,10 @@ import { vizRepReads } from "@/engine/vizrep-reads";
  * The `gc` object every meta object's `vizRep(gc)` code string is evaluated against
  * (see `runVizRepFunction`).
  *
+ * mmar-metamodeling-client/src/engine/graphic-context.ts is a copy of this file, and the
+ * two are kept IDENTICAL apart from `runVizRepFunction` (the metamodeling client has no
+ * read tracking): a fix here goes there too.
+ *
  * The method surface is therefore an API: vizRep strings stored in the database call
  * these names with positional arguments, so methods must not be renamed, reordered or
  * have parameters inserted — including the ones this codebase never calls itself.
@@ -39,6 +43,91 @@ interface custom_object {
 /** A coordinate a vizRep passed, or 0 when it passed none (or something that is not a number). */
 function finiteOr0(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * The attribute as a plain Float32 array of `itemSize` components per vertex: values
+ * de-normalised, interleaving undone, missing trailing components set to `pad`.
+ */
+function plainFloat(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, itemSize = attribute.itemSize, pad = 0): THREE.BufferAttribute {
+  const array = new Float32Array(attribute.count * itemSize);
+  for (let i = 0; i < attribute.count; i++) {
+    for (let c = 0; c < itemSize; c++) array[i * itemSize + c] = c < attribute.itemSize ? attribute.getComponent(i, c) : pad;
+  }
+  return new THREE.BufferAttribute(array, itemSize);
+}
+
+/**
+ * Make geometries mergeable by mergeGeometries, which wants all of them indexed or none,
+ * the same attributes and morph targets on each, and each attribute with the same item
+ * size, array type and normalisation everywhere. Changes the geometries it is given.
+ *
+ * - Interleaved attributes become plain ones.
+ * - When some are indexed and some not, none is.
+ * - An attribute some geometries lack is given to them with a neutral value at each of
+ *   THEIR OWN vertices: normals computed, colours white (alpha 1), anything else 0.
+ * - An attribute whose layout differs between geometries becomes plain floats with the
+ *   largest item size everywhere.
+ * - Morph targets are dropped unless every geometry has the same ones.
+ */
+/**
+ * Give a drawn relation end the look of a re-run's end: geometry, material and the size
+ * the animator steps the end back by (`boxParameter`), which used to stay the old one.
+ */
+function replaceRelationEnd(end: THREE.Mesh | undefined, replacement: THREE.Mesh | undefined) {
+  if (!end || !replacement) return;
+  const previousGeometry = end.geometry;
+  const previousMaterials = ([] as THREE.Material[]).concat(end.material);
+  end.geometry = replacement.geometry;
+  end.material = replacement.material;
+  end.userData.boxParameter = replacement.userData.boxParameter;
+  previousGeometry?.dispose();
+  for (const material of previousMaterials) material?.dispose();
+}
+
+function compatibleGeometries(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry[] {
+  if (geometries.length < 2) return geometries;
+
+  for (const geometry of geometries) {
+    for (const [name, attribute] of Object.entries(geometry.attributes)) {
+      if ((attribute as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) geometry.setAttribute(name, plainFloat(attribute));
+    }
+  }
+
+  const indexed = geometries.filter((geometry) => geometry.index !== null).length;
+  let result = indexed > 0 && indexed < geometries.length ? geometries.map((geometry) => (geometry.index ? geometry.toNonIndexed() : geometry)) : geometries;
+
+  const names = new Set(result.flatMap((geometry) => Object.keys(geometry.attributes)));
+  for (const name of names) {
+    const itemSize = Math.max(...result.map((geometry) => geometry.getAttribute(name)?.itemSize ?? 0));
+    const fill = name === "color" ? 1 : 0;
+    for (const geometry of result) {
+      if (geometry.getAttribute(name)) continue;
+      if (name === "normal") {
+        geometry.computeVertexNormals();
+      } else {
+        const count = geometry.getAttribute("position").count;
+        geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(count * itemSize).fill(fill), itemSize));
+      }
+    }
+    const attributes = result.map((geometry) => geometry.getAttribute(name) as THREE.BufferAttribute);
+    const first = attributes[0];
+    const sameLayout = attributes.every(
+      (attribute) => attribute.itemSize === first.itemSize && attribute.normalized === first.normalized && attribute.array.constructor === first.array.constructor,
+    );
+    if (!sameLayout) {
+      result = result.map((geometry) => geometry.setAttribute(name, plainFloat(geometry.getAttribute(name), itemSize, fill)));
+    }
+  }
+
+  const morphTargets = (geometry: THREE.BufferGeometry) => Object.keys(geometry.morphAttributes).sort().join();
+  if (!result.every((geometry) => morphTargets(geometry) === morphTargets(result[0]))) {
+    for (const geometry of result) {
+      geometry.morphAttributes = {};
+      geometry.morphTargetsRelative = false;
+    }
+  }
+  return result;
 }
 
 export class GraphicContext {
@@ -139,12 +228,27 @@ export class GraphicContext {
     }
   }
 
+  /**
+   * A variable the vizRep never set answers undefined and is logged. It used to throw
+   * "Cannot read properties of undefined (reading 'value')", which ended the run and
+   * left the instance without any drawing at all.
+   */
   async getVariableValue(name: string) {
-    return this.custom_variables[name].value;
+    const variable = this.custom_variables[name];
+    if (!variable) {
+      this.logger.log(`vizRep reads variable '${name}', which it never set`, "error");
+      return undefined;
+    }
+    return variable.value;
   }
 
   async getVariableInstance_adaptable(name: string) {
-    return this.custom_variables[name].instance_adaptable;
+    const variable = this.custom_variables[name];
+    if (!variable) {
+      this.logger.log(`vizRep reads variable '${name}', which it never set`, "error");
+      return undefined;
+    }
+    return variable.instance_adaptable;
   }
 
   //------------------------------------------------------------------------------------------------
@@ -157,7 +261,10 @@ export class GraphicContext {
 
   //this creates a craphic cube as object
   async graphic_cube(width: number, height: number, depth: number, color?: string, map?: string, x_rel?: number, y_rel?: number, z_rel?: number) {
-    const geometry = new THREE.BoxGeometry(width, height, depth, 20, 20, 20);
+    // One segment per side. The material is unlit, so more segments change nothing on
+    // screen; 20 per side made every cube 4,800 triangles instead of 12, which every
+    // render and every relation's edge raycast paid for.
+    const geometry = new THREE.BoxGeometry(width, height, depth);
     const material = new THREE.MeshBasicMaterial();
 
     if (color) material.color.set(color);
@@ -175,7 +282,8 @@ export class GraphicContext {
 
   //this creates a craphic cube as object
   async graphic_plane(width: number, height: number, color?: string, map?: string, x_rel?: number, y_rel?: number, z_rel?: number) {
-    const geometry = new THREE.PlaneGeometry(width, height, 20, 20);
+    // One segment, as for graphic_cube: 2 triangles instead of 800.
+    const geometry = new THREE.PlaneGeometry(width, height);
     const material = new THREE.MeshBasicMaterial();
 
     if (color) material.color.set(color);
@@ -251,49 +359,40 @@ export class GraphicContext {
   //load a predefined gltf to the object
   //!! this must load async in the vizRep
   async graphic_gltf(objectString: string | ArrayBuffer, x_rel?: number, y_rel?: number, z_rel?: number, scale?: number[]) {
-    // A glTF node carries its own scale in its node matrix — that is how a vizRep
-    // authors e.g. the flattened sphere of "Place" — and `mergeOjects` later bakes
-    // `mesh.scale` into the geometry. An explicit `scale` therefore has to multiply
-    // that authored scale, and no `scale` at all must leave it untouched.
-    const extraScale = scale && scale.length === 3 ? scale : undefined;
-    // return array
     const meshes: THREE.Mesh[] = [];
+    const gltf = await new GLTFLoader().parseAsync(objectString, "");
 
-    const loader = new GLTFLoader();
-
-    //we parse the object string to three.js objects with the async parser
-    await loader.parseAsync(objectString, "").then((gltf) => {
-      //this would be of type GLTF -> there is a typedoc problem
-      const anyobject = gltf as any;
-
-      const objects: any[] = [];
-
-      // convert all materials to phong
-      //https://stackoverflow.com/questions/61717393/how-do-i-convert-all-materials-in-a-loaded-gltf-from-mesh-basic-to-mesh-phong
-      gltf.scene.traverse((child: any) => {
-        if (!child.isMesh) return;
-        // check if child.material is MeshPhongMaterial
-        const prevMaterial = child.material;
-        child.material = new THREE.MeshPhongMaterial();
-        THREE.MeshBasicMaterial.prototype.copy.call(child.material, prevMaterial);
-      });
-
-      this.metaUtility.findType(anyobject.scene, "Mesh", objects);
-      this.metaUtility.findType(anyobject.scene, "SkinnedMesh", objects);
-
-      for (const mesh of objects) {
-        //move the object by the relative position
-        mesh.position.x = x_rel ? mesh.position.x + x_rel : mesh.position.x;
-        mesh.position.y = y_rel ? mesh.position.y + y_rel : mesh.position.y;
-        mesh.position.z = z_rel ? mesh.position.z + z_rel : mesh.position.z;
-        if (extraScale) {
-          mesh.scale.set(mesh.scale.x * extraScale[0], mesh.scale.y * extraScale[1], mesh.scale.z * extraScale[2]);
-        }
-
-        this.object3D[mesh.uuid] = mesh;
-        meshes.push(mesh);
-      }
+    // Lit materials become Phong, which the scene's lights shade (glTF's PBR materials
+    // look dark without an environment map). A material exported unlit
+    // (KHR_materials_unlit, which loads as MeshBasicMaterial) stays as it is: its author
+    // asked for flat colour, and turning it into Phong darkened e.g. the BPMN gateways.
+    //https://stackoverflow.com/questions/61717393/how-do-i-convert-all-materials-in-a-loaded-gltf-from-mesh-basic-to-mesh-phong
+    gltf.scene.traverse((child: any) => {
+      if (!child.isMesh || child.material?.isMeshBasicMaterial) return;
+      const prevMaterial = child.material;
+      child.material = new THREE.MeshPhongMaterial();
+      THREE.MeshBasicMaterial.prototype.copy.call(child.material, prevMaterial);
     });
+
+    // The model is placed as a whole: the offset moves it, and an explicit `scale`
+    // scales it about its own origin, multiplying whatever scale its nodes carry (the
+    // flattened sphere of "Place" is a node with a z scale of 0.1). Each mesh then takes
+    // its complete transform within the model, its parent nodes' included, because
+    // `mergeOjects` composes only a mesh's own position, rotation and scale: a moved
+    // parent node used to be ignored, and `scale` grew the parts without moving them apart.
+    gltf.scene.position.set(finiteOr0(x_rel), finiteOr0(y_rel), finiteOr0(z_rel));
+    if (scale && scale.length === 3) gltf.scene.scale.set(scale[0], scale[1], scale[2]);
+    gltf.scene.updateMatrixWorld(true);
+
+    const objects: any[] = [];
+    this.metaUtility.findType(gltf.scene, "Mesh", objects);
+    this.metaUtility.findType(gltf.scene, "SkinnedMesh", objects);
+
+    for (const mesh of objects) {
+      mesh.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
+      this.object3D[mesh.uuid] = mesh;
+      meshes.push(mesh);
+    }
     return meshes;
   }
 
@@ -358,6 +457,8 @@ export class GraphicContext {
       textMesh.userData.custom_variables[pos_name_x] = { value: x_rel, instance_adaptable: true, user_locked: false };
       textMesh.userData.custom_variables[pos_name_y] = { value: y_rel, instance_adaptable: true, user_locked: false };
       textMesh.userData.custom_variables[pos_name_z] = { value: z_rel, instance_adaptable: true, user_locked: false };
+      // Which variables position the label, for attachText: by name, not by guessing.
+      textMesh.userData.positionVariables = { x: pos_name_x, y: pos_name_y, z: pos_name_z };
     }
 
     if (!rx) rx = 0;
@@ -434,17 +535,18 @@ export class GraphicContext {
     const line: Line2 = new Line2(geometry, material);
     await line.computeLineDistances();
     line.scale.set(1, 1, 1);
-    this.globalObjectInstance.scene.add(line);
 
-    //set middle pos variable
-    line.userData.midPoint = new THREE.Vector3(0, 0, 0);
+    // Middle labels and buttons follow the line's middle once the animator routes it.
+    this.followMidpoint(line);
 
     //set uuid of mesh to class_instance_uuid
     line.uuid = await this.instanceUtility.get_current_class_instance_uuid();
     this.logger.log("class_instance uuid " + line.uuid + " maped with three.object3d uuid in gc.rel_graphic_line", "info");
 
-    //push line to update array
-    this.globalObjectInstance.updateLinesArray.push(line);
+    // The line goes into the scene and the animator's update list in drawVizRep_rel, when
+    // it is drawn — not here: a redraw also runs this, and its line only lends its style
+    // to the line already on the canvas (updateVizRepRelClass). Added here, every redraw
+    // left one more line in the scene and in updateLinesArray.
 
     //add line to gc.object3D object
     //this is also how the caller gets the line back: drawVizRep_rel() returns
@@ -511,56 +613,34 @@ export class GraphicContext {
     this.labels_rel_to_objects[object.uuid] = object;
   }
 
+  /**
+   * Merge a vizRep's objects into one mesh: each object's position, rotation and scale is
+   * baked into a copy of its geometry, and each keeps its own material (one geometry
+   * group per object). The objects themselves are left as the vizRep made them.
+   *
+   * A vizRep freely mixes geometries that mergeGeometries refuses to combine — primitives
+   * are indexed, STL meshes are not, glTF meshes come with or without uvs or vertex
+   * colours — so they are made compatible first (`compatibleGeometries`). Before, any
+   * such mix merged into a null geometry, which broke every frame of the canvas, and an
+   * attribute one object lacked was borrowed from another object with a different
+   * vertex count, which shifted the uvs and colours of everything after it.
+   */
   async mergeOjects(loadedObjects: THREE.Mesh[]) {
-    const firstMesh: THREE.Mesh = new THREE.Mesh();
-    const geometriesToMerge: THREE.BufferGeometry[] = [];
-    const materialsToAdd: any[] = [];
+    const mergedMesh = new THREE.Mesh();
+    // An object without vertices (an empty mesh) has nothing to merge.
+    const drawable = loadedObjects.filter((object) => object.geometry?.getAttribute("position"));
+    if (drawable.length === 0) return mergedMesh;
 
-    const globAttributes: string[] = [];
-    const globValues: any[] = [];
-
-    //get all geometries
-    for (const loadedObject of loadedObjects) {
-      const geometry: THREE.BufferGeometry = loadedObject.geometry;
-      const attributes = geometry.attributes;
-      const keys = Object.keys(attributes);
-      const values = Object.values(attributes);
-
-      for (let i = 0; i < keys.length; i++) {
-        if (!globAttributes.includes(keys[i])) {
-          globAttributes.push(keys[i]);
-          globValues.push(values[i]);
-        }
-      }
+    const geometries = drawable.map((object) =>
+      object.geometry.clone().applyMatrix4(new THREE.Matrix4().compose(object.position, object.quaternion, object.scale)),
+    );
+    const merged = mergeGeometries(compatibleGeometries(geometries), true);
+    if (!merged) {
+      this.logger.log("vizRep: its objects could not be merged into one mesh, so it is drawn empty", "error");
+      return mergedMesh;
     }
-
-    //get all geometries for second run
-    for (const loadedObject of loadedObjects) {
-      const matrix = new THREE.Matrix4().compose(loadedObject.position, loadedObject.quaternion, loadedObject.scale);
-      loadedObject.geometry.applyMatrix4(matrix);
-
-      //for each entry in attributes check if it exists in the geometry
-      // if not, add it with empty array
-      // if yes, do nothing
-      for (let j = 0; j < globAttributes.length; j++) {
-        const geometryAttribute = loadedObject.geometry.getAttribute(globAttributes[j]);
-        if (!geometryAttribute) {
-          loadedObject.geometry.setAttribute(globAttributes[j], globValues[j]);
-        }
-      }
-
-      geometriesToMerge.push(loadedObject.geometry);
-      materialsToAdd.push(loadedObject.material);
-    }
-
-    //merge geometries
-    const mergedMesh = firstMesh;
-    if (geometriesToMerge && geometriesToMerge.length > 0) {
-      const mergedGeometry = mergeGeometries(geometriesToMerge, true);
-      mergedMesh.geometry = mergedGeometry;
-      mergedMesh.material = materialsToAdd;
-    }
-
+    mergedMesh.geometry = merged;
+    mergedMesh.material = drawable.map((object) => object.material) as THREE.Material[];
     return mergedMesh;
   }
 
@@ -585,8 +665,9 @@ export class GraphicContext {
   }
 
   async removeButtons(parentMesh: THREE.Mesh) {
-    // for each child of the parentMesh
-    for (const child of parentMesh.children) {
+    // Over a copy: deleteObject takes each button out of `children`, and iterating the
+    // live array skipped the button after every one removed.
+    for (const child of [...parentMesh.children]) {
       // if the child is a button
       if (child.userData.isButton) {
         // remove the button from the scene
@@ -651,7 +732,10 @@ export class GraphicContext {
     await this.drawButtons(classObjectToUpdate);
 
     await this.drawLabels(classObjectToUpdate);
-    await this.setScale(mergedMesh, class_instance);
+    // The object on the canvas, which holds the new labels: `mergedMesh` only lent it its
+    // geometry. Scaling that one left the new labels at the object's scale — a label of
+    // an object scaled 2x came back twice its size after every redraw.
+    await this.setScale(classObjectToUpdate, class_instance);
     await this.resetInstance();
   }
 
@@ -673,6 +757,9 @@ export class GraphicContext {
 
     //we do not do that here since it overwrites the custom variables of the port_instance
     // await this.setCustomVariables(port_instance);
+
+    // A port's buttons, as a class's: they used to be dropped silently.
+    await this.drawButtons(mergedMesh);
 
     await this.drawLabels(mergedMesh);
 
@@ -701,10 +788,14 @@ export class GraphicContext {
     portObjectInScene.geometry = mergedMesh.geometry;
     portObjectInScene.material = mergedMesh.material;
 
-    // Remove and redraw the labels of the object.
+    // Remove and redraw the labels and buttons of the object.
     await this.removeLabels(portObjectInScene);
+    await this.removeButtons(portObjectInScene);
+    await this.drawButtons(portObjectInScene);
     // to test if this should be specific for ports. now it is written to class_instance
     await this.drawLabels(portObjectInScene);
+    // As for classes: the new labels take the inverse of the port's scale.
+    await this.setScale(portObjectInScene, port_instance);
 
     await this.resetInstance();
   }
@@ -787,23 +878,18 @@ export class GraphicContext {
     }
     toAttach.userData.Label.push(textObject);
 
-    //we search for custom_variables that contain "rel" and "x" to set the position of the label
-    //we do this since we can have multiple labels on one object and we do not know the exact key. It must contain "rel" and "x, y, z" though
-    //get all keys of custom_variables
-    const keys = Object.keys(textObject.userData.custom_variables);
-
-    // find key value pair where key contains "rel" and "x"
-    const rel_x = keys.find((key) => key.includes("rel") && key.includes("x"));
-    const rel_y = keys.find((key) => key.includes("rel") && key.includes("y"));
-    const rel_z = keys.find((key) => key.includes("rel") && key.includes("z"));
-
-    //if rel_x, rel_y, rel_z are found, set position to value of rel_x, rel_y, rel_z.
-    //otherwise the label goes where its vizRep placed it: graphic_text's x_rel, y_rel and
-    //z_rel, which used to be dropped whenever no variable names came with them.
+    // The label goes where its position variables say — the variables named in
+    // graphic_text, which also hold where the user dragged it — or else where graphic_text
+    // put it. The variables used to be found by guessing: the first key containing "rel"
+    // and "y" was taken for y, so `type_x_rel` (t-y-pe) set the y of a "type" label.
+    const variables = textObject.userData.custom_variables;
+    const names = textObject.userData.positionVariables as { x: string; y: string; z: string } | undefined;
     const offset = textObject.userData.offset ?? { x: 0, y: 0, z: 0 };
-    textObject.position.x = rel_x ? textObject.userData.custom_variables[rel_x].value : offset.x;
-    textObject.position.y = rel_y ? textObject.userData.custom_variables[rel_y].value : offset.y;
-    textObject.position.z = rel_z ? textObject.userData.custom_variables[rel_z].value : offset.z;
+    const stored = (name: string | undefined, fallback: number) => {
+      const value = name ? Number(variables[name]?.value) : NaN;
+      return Number.isFinite(value) ? value : fallback;
+    };
+    textObject.position.set(stored(names?.x, offset.x), stored(names?.y, offset.y), stored(names?.z, offset.z));
 
     //else if rotation delivered by vizRep, set rotation
     if (
@@ -827,123 +913,131 @@ export class GraphicContext {
     if (textObject.parent!.type == "Line2") {
       this.globalObjectInstance.dragObjects.unshift(textObject);
     }
+  }
 
-    //for line middle text if there is a position stored on the parent, set position to that stored position
-    if (toAttach.userData["midPoint"]) {
-      textObject.position.x = toAttach.userData["midPoint"].x;
-      textObject.position.y = toAttach.userData["midPoint"].y;
-      textObject.position.z = toAttach.userData["midPoint"].z;
+  /**
+   * Keep `follower` (a middle label, a button) at the line's middle, offset by `offset`.
+   *
+   * The animator writes `line.userData.midPoint` whenever it re-routes the line; the
+   * accessor installed on the first call moves every follower still on the line, and
+   * places a new follower at once when the middle is already known (a redraw). It used
+   * to be redefined for each label, bound to that one label: with two middle labels
+   * the first stayed at the world origin. Called without a follower, it only installs
+   * the accessor.
+   */
+  private followMidpoint(line: THREE.Object3D, follower?: THREE.Object3D, offset?: { x: number; y: number; z: number }) {
+    const userData = line.userData as { midPoint?: THREE.Vector3; _midpointFollowers?: { object: THREE.Object3D; offset: THREE.Vector3 }[] };
+    if (!userData._midpointFollowers) {
+      let midPoint: THREE.Vector3 | undefined = userData.midPoint;
+      const followers: { object: THREE.Object3D; offset: THREE.Vector3 }[] = [];
+      const place = (f: { object: THREE.Object3D; offset: THREE.Vector3 }) => midPoint && f.object.position.copy(midPoint).add(f.offset);
+      // Not enumerable: userData is serialised as JSON, and this holds three.js objects.
+      Object.defineProperty(userData, "_midpointFollowers", { value: followers, enumerable: false, configurable: true });
+      Object.defineProperty(userData, "midPoint", {
+        get: () => midPoint,
+        set: (value: THREE.Vector3) => {
+          midPoint = value;
+          // A follower removed from the line (a redraw replaced it) is dropped.
+          for (let i = followers.length - 1; i >= 0; i--) if (followers[i].object.parent !== line) followers.splice(i, 1);
+          followers.forEach(place);
+        },
+        configurable: true,
+        enumerable: true,
+      });
     }
-
-    // Define getter and setter for midPoint
-    //like that, the position of the text is bound directly to the userData.midPoint of the parent object (line)
-    Object.defineProperty(toAttach.userData, "midPoint", {
-      get() {
-        return (this as any)._midPoint;
-      },
-      set(value: any) {
-        (this as any)._midPoint = value;
-        textObject.position.x = value.x;
-        textObject.position.y = value.y;
-        textObject.position.z = value.z;
-      },
-      configurable: true,
-      enumerable: true,
-    });
-
-    // Initialize midPoint if it exists
-    if (toAttach.userData._midPoint) {
-      textObject.position.x = toAttach.userData._midPoint.x;
-      textObject.position.y = toAttach.userData._midPoint.y;
-      textObject.position.z = toAttach.userData._midPoint.z;
-    }
+    if (!follower) return;
+    const entry = { object: follower, offset: new THREE.Vector3(finiteOr0(offset?.x), finiteOr0(offset?.y), finiteOr0(offset?.z)) };
+    userData._midpointFollowers!.push(entry);
+    if (userData.midPoint) follower.position.copy(userData.midPoint).add(entry.offset);
   }
 
   /** Draws the relation and returns ITS line — the caller decides what to do with it. */
   async drawVizRep_rel(): Promise<Line2> {
     const uuid = await this.instanceUtility.get_current_class_instance_uuid();
-    const obj: Line2 = this.object3D[uuid];
+    const line: Line2 = this.object3D[uuid];
 
-    // if there is a from object, add it to the object
-    if (Object.values(this.rel_from_objects).length > 0) {
-      await this.rel_merge_from_objects();
-      obj.add(Object.values(this.rel_from_objects)[0]);
-    }
+    // Both ends, always: the animator places children[0] and children[1] on every frame
+    // and threw on every frame when a vizRep drew only the line. An end the vizRep did
+    // not ask for is an empty mesh, which shows nothing and takes no room.
+    await this.rel_merge_from_objects();
+    line.add(Object.values(this.rel_from_objects)[0]);
+    await this.rel_merge_to_objects();
+    line.add(Object.values(this.rel_to_objects)[0]);
 
-    // if there is a to object, add it to the object
-    if (Object.values(this.rel_to_objects).length > 0) {
-      await this.rel_merge_to_objects();
-      obj.add(Object.values(this.rel_to_objects)[0]);
-    }
+    await this.attachRelationLabelsAndButtons(line);
 
-    for (const object of Object.values(this.labels_rel_from_objects)) {
-      const obj: THREE.Mesh = object as THREE.Mesh;
-      await this.attachText(obj, this.object3D[await this.instanceUtility.get_current_class_instance_uuid()].children[0]);
-    }
-
-    for (const object of Object.values(this.labels_rel_to_objects)) {
-      const obj: THREE.Mesh = object as THREE.Mesh;
-      await this.attachText(obj, this.object3D[await this.instanceUtility.get_current_class_instance_uuid()].children[1]);
-    }
-
-    for (const object of Object.values(this.labels_rel_middle_objects)) {
-      const obj: THREE.Mesh = object as THREE.Mesh;
-      // attach it directly to the line
-      await this.attachText(obj, this.object3D[await this.instanceUtility.get_current_class_instance_uuid()]);
-    }
+    this.globalObjectInstance.scene.add(line);
+    this.globalObjectInstance.updateLinesArray.push(line);
 
     //reset gc
     await this.resetInstance();
 
-    return obj;
+    return line;
   }
 
+  /**
+   * The labels and buttons of a relation's vizRep run: from / to labels on the two ends,
+   * middle labels and buttons on the line, following its middle.
+   */
+  private async attachRelationLabelsAndButtons(line: Line2) {
+    for (const label of Object.values(this.labels_rel_from_objects)) await this.attachText(label as THREE.Mesh, line.children[0]);
+    for (const label of Object.values(this.labels_rel_to_objects)) await this.attachText(label as THREE.Mesh, line.children[1]);
+    for (const label of Object.values(this.labels_rel_middle_objects)) {
+      await this.attachText(label as THREE.Mesh, line);
+      this.followMidpoint(line, label as THREE.Object3D, (label as THREE.Object3D).userData.offset);
+    }
+    // A button sits where its vizRep put it relative to the line's middle, the one place
+    // on a relation that is not one of its ends. Its parent is the line, which carries the
+    // relation's uuid, so a click runs its expression against the relation.
+    for (const button of Object.values(this.button3D) as THREE.Mesh[]) {
+      const offset = button.position.clone();
+      line.add(button);
+      this.globalObjectInstance.buttonObjects.push(button);
+      this.followMidpoint(line, button, offset);
+    }
+    this.button3D = {};
+  }
+
+  /**
+   * Redraw a relation after its vizRep ran again.
+   *
+   * The line on the canvas stays: its route — the geometry — is the animator's work, and
+   * the animator only rebuilds it when the route changes. This used to hand the line the
+   * re-run's own geometry instead, a single point, which the animator then kept because
+   * nothing had moved: the line vanished until one of its ends was dragged. From the
+   * re-run it takes what the vizRep decides — the line's material (colour, width,
+   * dashes), the two ends, labels and buttons.
+   */
   async updateVizRepRelClass(relationclass_instance: RelationclassInstance) {
+    const rerunLine = this.object3D[relationclass_instance.uuid] as Line2 | undefined;
+    const drawnLine = this.globalObjectInstance.scene.children.find(
+      (child) => child.uuid === relationclass_instance.uuid && (child as Line2).isLine2 && child !== rerunLine,
+    ) as Line2 | undefined;
+    // As for classes and ports: nothing to update when the relation is no longer drawn.
+    if (!drawnLine) {
+      this.logger.log(`no drawn line for relation instance ${relationclass_instance.uuid}, vizrep update skipped`, "close");
+      await this.resetInstance();
+      return;
+    }
+
     await this.rel_merge_from_objects();
     await this.rel_merge_to_objects();
+    replaceRelationEnd(drawnLine.children[0] as THREE.Mesh | undefined, this.rel_from_objects[relationclass_instance.uuid]);
+    replaceRelationEnd(drawnLine.children[1] as THREE.Mesh | undefined, this.rel_to_objects[relationclass_instance.uuid]);
 
-    // Retrieve the relationclass instance object from scene
-    const correspondingSceneObject = (await this.globalObjectInstance.scene.getObjectByProperty("uuid", relationclass_instance.uuid)) as any;
-
-    // Update the fromObject
-    const fromObject = this.rel_from_objects[relationclass_instance.uuid];
-    correspondingSceneObject.children[0].geometry = fromObject.geometry;
-    correspondingSceneObject.children[0].material = fromObject.material;
-
-    // Update the toObject
-    const toObject = this.rel_to_objects[relationclass_instance.uuid];
-    correspondingSceneObject.children[1].geometry = toObject.geometry;
-    correspondingSceneObject.children[1].material = toObject.material;
-
-    // Update the line of he relationclass.
-    const line = this.object3D[relationclass_instance.uuid];
-    correspondingSceneObject.geometry = line.geometry;
-    correspondingSceneObject.material = line.material;
-
-    // Update the labels of the relation
-    await this.removeLabels(correspondingSceneObject);
-    await this.removeLabels(correspondingSceneObject.children[0]);
-    await this.removeLabels(correspondingSceneObject.children[1]);
-
-    // Draw the labels of the fromObject
-    for (const object of Object.values(this.labels_rel_from_objects)) {
-      const obj: THREE.Mesh = object as THREE.Mesh;
-      await this.attachText(obj, correspondingSceneObject.children[0]);
+    if (rerunLine) {
+      const previous = drawnLine.material;
+      drawnLine.material = rerunLine.material;
+      previous.dispose();
+      rerunLine.geometry.dispose();
     }
 
-    // Draw the labels of the toObject
-    for (const object of Object.values(this.labels_rel_to_objects)) {
-      const obj: THREE.Mesh = object as THREE.Mesh;
-      await this.attachText(obj, correspondingSceneObject.children[1]);
-    }
+    await this.removeLabels(drawnLine);
+    await this.removeLabels(drawnLine.children[0] as THREE.Mesh);
+    await this.removeLabels(drawnLine.children[1] as THREE.Mesh);
+    await this.removeButtons(drawnLine as unknown as THREE.Mesh);
+    await this.attachRelationLabelsAndButtons(drawnLine);
 
-    // Draw the labels of the middleObject
-    for (const object of Object.values(this.labels_rel_middle_objects)) {
-      const obj: THREE.Mesh = object as THREE.Mesh;
-      await this.attachText(obj, correspondingSceneObject);
-    }
-
-    // Reset instance
     await this.resetInstance();
   }
 
@@ -992,21 +1086,19 @@ export class GraphicContext {
       custom_variables["scale"] = object.scale;
     }
 
-    //set scale of children
-    //if they have their own scale they are ignored for rescaling relative to parent
-    object.traverse((child: THREE.Object3D) => {
-      if (child != object) {
-        const newScale: THREE.Vector3 = new THREE.Vector3(1, 1, 1).divide(object.scale);
-        if (!child.userData || !("custom_variables" in child.userData) || !("key" in child.userData.custom_variables)) {
-          child.scale.set(newScale.x, newScale.y, newScale.z);
-        } else {
-          const scale: THREE.Vector3 = child.userData.custom_variables["scale"];
-          if (scale) {
-            child.scale.set(scale.x, scale.y, scale.z);
-          }
-        }
-      }
-    });
+    // Labels and buttons keep their own size whatever the parent's: each child is scaled
+    // by the inverse of the parent's scale, and one carrying a scale of its own keeps that
+    // (as the scale gizmo does; the check here looked for a key named "key"). Attached
+    // ports are left alone: each is an instance sized by its own setScale. Only direct
+    // children: walking the whole tree also gave a port's labels the inverse of the
+    // CLASS's scale, on top of the port's own.
+    const ports = new Set(((instance as ClassInstance).port_instance ?? []).map((port) => port.uuid));
+    for (const child of object.children) {
+      if (ports.has(child.uuid)) continue;
+      const ownScale = child.userData?.custom_variables?.["scale"];
+      if (ownScale) child.scale.set(ownScale.x, ownScale.y, ownScale.z);
+      else child.scale.set(1 / object.scale.x, 1 / object.scale.y, 1 / object.scale.z);
+    }
   }
 
   /**
@@ -1050,8 +1142,10 @@ export class GraphicContext {
     //remove from scene
     object.parent?.remove(object);
 
-    //remove children
-    for (const child of object.children) {
+    // Over a copy: deleting a child takes it out of `children`, and iterating the live
+    // array skipped every second child — its labels and buttons stayed in dragObjects and
+    // buttonObjects, pickable, after the object was gone.
+    for (const child of [...object.children]) {
       await this.deleteObject(child as THREE.Mesh);
     }
 

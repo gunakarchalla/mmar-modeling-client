@@ -18,6 +18,7 @@ const fakeGlobal = vi.hoisted(() => ({
   globalObject: {
     dragObjects: [] as THREE.Mesh[],
     selectedTab: 0,
+    doSceneInstancePatch: false,
     doSceneInstancePatchLocal: false,
     // The shared session is reached through this back-reference (see
     // collaboration/local-change-publisher); it is wired to the mock below.
@@ -86,6 +87,7 @@ function makeMesh(): THREE.Mesh {
 beforeEach(() => {
   vi.clearAllMocks();
   fakeGlobal.globalObject.dragObjects = [];
+  fakeGlobal.globalObject.doSceneInstancePatch = false;
   fakeGlobal.globalObject.doSceneInstancePatchLocal = false;
   utils.instanceUtility.getAllPortInstancesOfTabContext.mockResolvedValue([]);
   // Default: the tab is not shared (clearAllMocks drops the implementation).
@@ -301,5 +303,66 @@ describe("Yjs propagation (shared scenes)", () => {
 
     expect(utils.applyLocalChangeToYDoc).not.toHaveBeenCalled();
     expect(fakeGlobal.globalObject.doSceneInstancePatchLocal).toBe(false);
+    // A peer's change is saved by the peer who made it, not by every client it reaches.
+    expect(fakeGlobal.globalObject.doSceneInstancePatch).toBe(false);
+  });
+});
+
+/**
+ * A solo (not shared) tab saves through `doSceneInstancePatch`, which these passes never
+ * set: the dirty flag was raised only when a delta reached collaborators, so on a solo
+ * tab a move, rotation or resize was written onto the instance but never saved, and was
+ * gone after a reload.
+ */
+describe("auto-save of transforms (solo scenes)", () => {
+  async function runSolo(run: () => Promise<void>, prepare: (mesh: THREE.Mesh) => void, custom_variables = {}) {
+    const { sceneInstance } = makeScene(custom_variables);
+    const mesh = makeMesh();
+    prepare(mesh);
+    fakeGlobal.globalObject.dragObjects = [mesh];
+    utils.instanceUtility.getTabContextSceneInstance.mockResolvedValue(sceneInstance);
+    await run();
+  }
+
+  it("marks the scene for auto-save when an object moved", async () => {
+    await runSolo(
+      () => coordinatesUpdater.updateCoordinates2DonClassAndPortInstance(),
+      (mesh) => mesh.position.set(1, 2, 3),
+    );
+
+    expect(fakeGlobal.globalObject.doSceneInstancePatch).toBe(true);
+    expect(fakeGlobal.globalObject.doSceneInstancePatchLocal).toBe(false);
+  });
+
+  it("marks the scene for auto-save when an object was rotated", async () => {
+    await runSolo(
+      () => coordinatesUpdater.updateRotationOnClassAndPortInstance(),
+      (mesh) => mesh.quaternion.set(0, 0, 1, 0),
+    );
+
+    expect(fakeGlobal.globalObject.doSceneInstancePatch).toBe(true);
+  });
+
+  it("marks the scene for auto-save when an object was resized", async () => {
+    await runSolo(
+      () => coordinatesUpdater.updateScaleOnClassAndPortInstance(),
+      (mesh) => mesh.scale.set(3, 3, 3),
+      { scale: { x: 2, y: 2, z: 2 } },
+    );
+
+    expect(fakeGlobal.globalObject.doSceneInstancePatch).toBe(true);
+  });
+
+  it("leaves the scene clean when nothing changed", async () => {
+    await runSolo(
+      async () => {
+        await coordinatesUpdater.updateCoordinates2DonClassAndPortInstance();
+        await coordinatesUpdater.updateRotationOnClassAndPortInstance();
+        await coordinatesUpdater.updateScaleOnClassAndPortInstance();
+      },
+      () => undefined,
+    );
+
+    expect(fakeGlobal.globalObject.doSceneInstancePatch).toBe(false);
   });
 });
