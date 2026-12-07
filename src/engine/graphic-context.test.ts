@@ -876,3 +876,96 @@ describe("ready-made shapes", () => {
     expect((object.material as THREE.Material[]).length).toBe(7);
   });
 });
+
+describe("dashes, depth and torus", () => {
+  const drawn = () => Object.values(graphicContext.object3D) as THREE.Mesh[];
+  const size = (mesh: THREE.Mesh) => {
+    mesh.geometry.computeBoundingBox();
+    return mesh.geometry.boundingBox!.getSize(new THREE.Vector3());
+  };
+  const vertices = (mesh: THREE.Mesh) => {
+    const position = mesh.geometry.getAttribute("position");
+    return Array.from({ length: position.count }, (_, i) => [position.getX(i), position.getY(i)]);
+  };
+
+  it("cuts a dashed polyline into dashes of the given length", async () => {
+    const line = await graphicContext.graphic_polyline([[0, 0], [2, 0]], 0.1, { color: "black", dash: [0.2, 0.2] });
+
+    // Dashes at 0-0.2, 0.4-0.6, ... 1.6-1.8: five, each two triangles.
+    expect(line.geometry.getAttribute("position").count).toBe(5 * 6);
+    expect(size(line).x).toBeCloseTo(1.8);
+  });
+
+  it("runs the dash pattern on around a corner", async () => {
+    // 0.6 drawn, 0.2 gap: dashes 0-0.6, 0.8-1.4 (around the corner at 1.0), 1.6-2.0.
+    const line = await graphicContext.graphic_polyline([[0, 0], [1, 0], [1, 1]], 0.1, { dash: [0.6, 0.2] });
+    const points = vertices(line);
+
+    const inFirstGap = points.some(([x, y]) => x > 0.61 && x < 0.79 && Math.abs(y) < 0.06);
+    const inSecondGap = points.some(([x, y]) => y > 0.41 && y < 0.59 && Math.abs(x - 1) < 0.06);
+    expect(inFirstGap || inSecondGap).toBe(false);
+    expect(points.some(([x, y]) => Math.abs(x - 1) < 0.06 && Math.abs(y - 0.4) < 1e-6)).toBe(true);
+  });
+
+  it("dashes the outline of a circle", async () => {
+    await graphicContext.graphic_circle(0.5, { color: "white", outline: { dash: [0.2, 0.1] } });
+
+    const [, outline] = drawn();
+    expect(outline.geometry.type).toBe("BufferGeometry"); // a dashed band, not the solid ring
+    expect(size(outline).x).toBeCloseTo(1.03, 1);
+  });
+
+  it("draws a solid line for a dash that is not two positive lengths", async () => {
+    await graphicContext.graphic_circle(0.5, { outline: { dash: [0.2] } });
+
+    const [, outline] = drawn();
+    expect(outline.geometry.type).toBe("RingGeometry");
+  });
+
+  it("gives a flat shape depth: a slab whose front stays at z = 0", async () => {
+    const rect = await graphicContext.graphic_rounded_rect(2, 1, 0.2, { color: "#90caf9", depth: 0.3 });
+    rect.geometry.computeBoundingBox();
+
+    expect(rect.geometry.type).toBe("ExtrudeGeometry");
+    expect(rect.geometry.boundingBox!.max.z).toBeCloseTo(0);
+    expect(rect.geometry.boundingBox!.min.z).toBeCloseTo(-0.3);
+    expect(size(rect).x).toBeCloseTo(2);
+  });
+
+  it("gives a circle and a shape depth too, and keeps a shape flat for a bad depth", async () => {
+    const coin = await graphicContext.graphic_circle(0.5, { depth: 0.1 });
+    const diamond = await graphicContext.graphic_shape([[0, 1], [1, 0], [0, -1], [-1, 0]], { depth: 0.2 });
+    const flat = await graphicContext.graphic_circle(0.5, { depth: -1 });
+
+    expect(coin.geometry.type).toBe("ExtrudeGeometry");
+    expect(size(coin).x).toBeCloseTo(1, 2);
+    expect(size(coin).z).toBeCloseTo(0.1);
+    expect(size(diamond).z).toBeCloseTo(0.2);
+    expect(flat.geometry.type).toBe("CircleGeometry");
+  });
+
+  it("draws a torus lying in the xy plane, and nothing for a bad size", async () => {
+    const torus = await graphicContext.graphic_torus(0.45, 0.04, { color: "#2e7d32", lit: true });
+    await graphicContext.graphic_torus(0.45, 0);
+
+    expect(torus.geometry.type).toBe("TorusGeometry");
+    expect(size(torus).x).toBeCloseTo(0.98);
+    expect(size(torus).z).toBeCloseTo(0.08);
+    expect((torus.material as THREE.Material).type).toBe("MeshPhongMaterial");
+    expect(drawn()).toEqual([torus]);
+  });
+
+  it("merges dashed, extruded and torus shapes into the instance", async () => {
+    const classInstance = makeClassInstance();
+    fakeGlobal.globalObject.current_class_instance = classInstance;
+    await graphicContext.runVizRepFunction(`async function vizRep(gc) {
+      await gc.graphic_rounded_rect(3, 2, 0.2, { color: '#e3f2fd', depth: 0.2, outline: { dash: [0.15, 0.1] } });
+      await gc.graphic_polyline([[-1.5, 0], [1.5, 0]], 0.03, { color: 'black', dash: [0.1, 0.05] }, 0, 0, 0.01);
+      await gc.graphic_torus(0.3, 0.04, 'green', 0, 0, 0.05);
+    }`);
+
+    const object = await graphicContext.drawVizRep(new THREE.Vector3(), classInstance);
+
+    expect(object.geometry.groups).toHaveLength(4); // slab, its dashed outline, the line, the torus
+  });
+});

@@ -523,7 +523,8 @@ stored in the database. Drawing an instance means:
    `gc.graphic_cube(…)`, `gc.graphic_text(…)`, `gc.graphic_gltf(…)`,
    `gc.graphic_mesh(…)` (any geometry built with `gc.THREE`, the three.js library itself),
    the ready-made shapes built on it (`graphic_circle`, `graphic_ring`, `graphic_cone`,
-   `graphic_rounded_rect`, `graphic_shape`, `graphic_polyline`),
+   `graphic_rounded_rect`, `graphic_shape`, `graphic_polyline`, `graphic_torus`; with
+   outlines, dashes and depth as style settings),
    `gc.rel_graphic_line(…)`, `gc.setVariable(…)`, and reads model values through the
    expression API in [expression-utility.ts](src/resources/services/expression-utility.ts)
    (`attrval`, `attrvalByName`, the relation walkers…).

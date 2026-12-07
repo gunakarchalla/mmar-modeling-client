@@ -47,7 +47,8 @@ function finiteOr0(value: unknown): number {
 
 /**
  * How graphic_mesh and the ready-made shapes are drawn: a colour, or these settings.
- * `outline` applies to the flat ready-made shapes (circle, rounded rectangle, shape).
+ * `outline` and `depth` apply to the flat ready-made shapes (circle, rounded rectangle,
+ * shape), `dash` to graphic_polyline.
  */
 type GraphicStyle =
   | string
@@ -57,7 +58,9 @@ type GraphicStyle =
       opacity?: number;
       lit?: boolean;
       doubleSided?: boolean;
-      outline?: string | { color?: string; width?: number };
+      outline?: string | { color?: string; width?: number; dash?: number[] };
+      depth?: number;
+      dash?: number[];
     };
 
 /** A point as vizReps write it: [x, y], [x, y, z] or { x, y, z }. */
@@ -81,11 +84,57 @@ function outlineOf(style: GraphicStyle | undefined): { color: string; width: num
  * A flat band `width` wide along `points`, in their plane (xy), as plain triangles — a
  * mesh, so unlike a three.js line it merges into an instance like every other part.
  * `closed` joins the last point back to the first. Where the band turns, a small disc
- * rounds the corner so it shows no notch.
+ * rounds the corner so it shows no notch. With `dash` ([dash length, gap length]) the
+ * band is cut into dashes along its length, the pattern running on around corners.
  */
-function ribbon(points: THREE.Vector3[], width: number, closed: boolean): THREE.BufferGeometry {
-  const half = Math.max(width, 0) / 2;
+function ribbon(points: THREE.Vector3[], width: number, closed: boolean, dash?: [number, number]): THREE.BufferGeometry {
   const positions: number[] = [];
+  if (dash) {
+    for (const piece of dashes(points, closed, dash[0], dash[1])) appendRibbon(positions, piece, width, false);
+  } else {
+    appendRibbon(positions, points, width, closed);
+  }
+  const count = positions.length / 3;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [0, 0, 1]).flat(), 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
+  return geometry;
+}
+
+/** The stretches of the path through `points` a dash pattern draws, each as its own points. */
+function dashes(points: THREE.Vector3[], closed: boolean, dash: number, gap: number): THREE.Vector3[][] {
+  const path = closed ? [...points, points[0]] : points;
+  const pieces: THREE.Vector3[][] = [];
+  let drawing = true;
+  let left = dash; // what is left of the current dash, or gap
+  let piece: THREE.Vector3[] = [path[0].clone()];
+  for (let i = 0; i + 1 < path.length; i++) {
+    let from = path[i].clone();
+    const to = path[i + 1];
+    let remaining = from.distanceTo(to);
+    while (remaining > 1e-9) {
+      const step = Math.min(left, remaining);
+      const reached = from.clone().lerp(to, step / remaining);
+      if (drawing) piece.push(reached);
+      from = reached;
+      remaining -= step;
+      left -= step;
+      if (left <= 1e-9) {
+        if (drawing && piece.length > 1) pieces.push(piece);
+        drawing = !drawing;
+        left = drawing ? dash : gap;
+        piece = drawing ? [from.clone()] : [];
+      }
+    }
+  }
+  if (drawing && piece.length > 1) pieces.push(piece);
+  return pieces;
+}
+
+/** Add the triangles of one band (see `ribbon`) to `positions`. */
+function appendRibbon(positions: number[], points: THREE.Vector3[], width: number, closed: boolean) {
+  const half = Math.max(width, 0) / 2;
   const triangle = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
   const direction = (a: THREE.Vector3, b: THREE.Vector3) => new THREE.Vector3(b.x - a.x, b.y - a.y, 0).normalize();
 
@@ -113,13 +162,22 @@ function ribbon(points: THREE.Vector3[], width: number, closed: boolean): THREE.
       triangle(p, new THREE.Vector3(p.x + half * Math.cos(from), p.y + half * Math.sin(from), p.z), new THREE.Vector3(p.x + half * Math.cos(to), p.y + half * Math.sin(to), p.z));
     }
   }
+}
 
-  const count = positions.length / 3;
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [0, 0, 1]).flat(), 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
-  return geometry;
+/** `segments` points around a circle of `radius` about the origin, for a dashed circle outline. */
+function circlePoints(radius: number, segments: number): THREE.Vector3[] {
+  return Array.from({ length: segments }, (_, i) => {
+    const angle = (i / segments) * Math.PI * 2;
+    return new THREE.Vector3(radius * Math.cos(angle), radius * Math.sin(angle), 0);
+  });
+}
+
+/**
+ * A flat shape given `depth`: a solid slab whose front stays where the flat shape was
+ * (z = 0, so labels in front of it stay in front) and whose thickness goes backwards.
+ */
+function extruded(shape: THREE.Shape, depth: number, curveSegments: number): THREE.BufferGeometry {
+  return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments }).translate(0, 0, -depth);
 }
 
 /** A rectangle centred on the origin with corners rounded by `radius` (at most half its shorter side). */
@@ -599,18 +657,29 @@ export class GraphicContext {
   // Ready-made shapes. Each is graphic_mesh with a geometry built here, so a vizRep needs
   // no three.js for them, and they keep working whatever three.js renames. All take
   // their size first, then a style (a colour, or graphic_mesh's settings), then the
-  // position relative to the instance; each returns the drawn mesh. The flat ones lie in
-  // the xy plane, facing the 2D camera, and take `outline` in their style: a border
-  // along their edge, drawn just in front of them ({ color, width }, black and 0.03
-  // unless given, or just a colour).
+  // position relative to the instance; each returns the drawn mesh. The flat ones
+  // (circle, rounded rectangle, shape) lie in the xy plane, facing the 2D camera, and
+  // take two more settings in their style:
+  // - outline: a border along their edge, drawn just in front of them ({ color, width,
+  //   dash }, black and 0.03 wide unless given, or just a colour);
+  // - depth: a thickness, which makes them a solid slab — their front stays where the
+  //   flat shape was and the thickness goes backwards, so it shows in a tilted 3D or AR
+  //   view (with `lit: true` its sides are shaded).
+  // A dash is [dash length, gap length].
   // ---------------------------------------------------------------------------------
 
   /** A disc. */
   async graphic_circle(radius: number, style?: GraphicStyle, x_rel?: number, y_rel?: number, z_rel?: number): Promise<THREE.Mesh> {
     if (!this.sizesAreValid("graphic_circle", { radius })) return new THREE.Mesh();
-    const fill = await this.graphic_mesh(new THREE.CircleGeometry(radius, 64), style, x_rel, y_rel, z_rel);
-    const outline = outlineOf(style);
-    if (outline) await this.drawOutline(new THREE.RingGeometry(Math.max(radius - outline.width / 2, 0), radius + outline.width / 2, 64), outline.color, fill);
+    const { depth, outline } = this.shapeOptions("graphic_circle", style);
+    const geometry = depth ? fitUvsToBounds(extruded(new THREE.Shape().absarc(0, 0, radius, 0, Math.PI * 2, false), depth, 64)) : new THREE.CircleGeometry(radius, 64);
+    const fill = await this.graphic_mesh(geometry, style, x_rel, y_rel, z_rel);
+    if (outline) {
+      const border = outline.dash
+        ? ribbon(circlePoints(radius, 64), outline.width, true, outline.dash)
+        : new THREE.RingGeometry(Math.max(radius - outline.width / 2, 0), radius + outline.width / 2, 64);
+      await this.drawOutline(border, outline.color, fill);
+    }
     return fill;
   }
 
@@ -637,10 +706,11 @@ export class GraphicContext {
   /** A rectangle centred on its position, its corners rounded by `radius` (0 for square corners). */
   async graphic_rounded_rect(width: number, height: number, radius: number, style?: GraphicStyle, x_rel?: number, y_rel?: number, z_rel?: number): Promise<THREE.Mesh> {
     if (!this.sizesAreValid("graphic_rounded_rect", { width, height })) return new THREE.Mesh();
+    const { depth, outline } = this.shapeOptions("graphic_rounded_rect", style);
     const shape = roundedRectShape(width, height, finiteOr0(radius));
-    const fill = await this.graphic_mesh(fitUvsToBounds(new THREE.ShapeGeometry(shape, 12)), style, x_rel, y_rel, z_rel);
-    const outline = outlineOf(style);
-    if (outline) await this.drawOutline(ribbon(outlinePoints(shape), outline.width, true), outline.color, fill);
+    const geometry = fitUvsToBounds(depth ? extruded(shape, depth, 12) : new THREE.ShapeGeometry(shape, 12));
+    const fill = await this.graphic_mesh(geometry, style, x_rel, y_rel, z_rel);
+    if (outline) await this.drawOutline(ribbon(outlinePoints(shape), outline.width, true, outline.dash), outline.color, fill);
     return fill;
   }
 
@@ -654,11 +724,12 @@ export class GraphicContext {
       this.logger.log("vizRep: graphic_shape needs at least three points, as [x, y] pairs; nothing drawn", "error");
       return new THREE.Mesh();
     }
+    const { depth, outline } = this.shapeOptions("graphic_shape", style);
     const flat = (corners as THREE.Vector3[]).map((corner) => new THREE.Vector3(corner.x, corner.y, 0));
     const shape = new THREE.Shape(flat.map((corner) => new THREE.Vector2(corner.x, corner.y)));
-    const fill = await this.graphic_mesh(fitUvsToBounds(new THREE.ShapeGeometry(shape)), style, x_rel, y_rel, z_rel);
-    const outline = outlineOf(style);
-    if (outline) await this.drawOutline(ribbon(flat, outline.width, true), outline.color, fill);
+    const geometry = fitUvsToBounds(depth ? extruded(shape, depth, 12) : new THREE.ShapeGeometry(shape));
+    const fill = await this.graphic_mesh(geometry, style, x_rel, y_rel, z_rel);
+    if (outline) await this.drawOutline(ribbon(flat, outline.width, true, outline.dash), outline.color, fill);
     return fill;
   }
 
@@ -674,9 +745,48 @@ export class GraphicContext {
       return new THREE.Mesh();
     }
     if (!this.sizesAreValid("graphic_polyline", { width })) return new THREE.Mesh();
+    const { dash } = this.shapeOptions("graphic_polyline", style);
     const path = vertices as THREE.Vector3[];
     const closed = path.length > 2 && path[0].equals(path[path.length - 1]);
-    return this.graphic_mesh(ribbon(closed ? path.slice(0, -1) : path, width, closed), style, x_rel, y_rel, z_rel);
+    return this.graphic_mesh(ribbon(closed ? path.slice(0, -1) : path, width, closed, dash), style, x_rel, y_rel, z_rel);
+  }
+
+  /**
+   * A ring that is round all the way around — a donut lying in the xy plane, so it faces
+   * the 2D camera as a flat ring does, and still looks like a ring when the view is
+   * tilted, where a flat ring turns into a thin ellipse. `radius` is the ring's, `tube`
+   * the thickness of its rim. With `lit: true` it is shaded round.
+   */
+  async graphic_torus(radius: number, tube: number, style?: GraphicStyle, x_rel?: number, y_rel?: number, z_rel?: number): Promise<THREE.Mesh> {
+    if (!this.sizesAreValid("graphic_torus", { radius, tube })) return new THREE.Mesh();
+    return this.graphic_mesh(new THREE.TorusGeometry(radius, tube, 24, 64), style, x_rel, y_rel, z_rel);
+  }
+
+  /**
+   * The shape settings of a style, checked: a `depth`, polyline `dash` and `outline` (with
+   * its dash) in working order. One that is not is logged and left out — the shape is
+   * drawn flat, or solid — rather than ending the vizRep.
+   */
+  private shapeOptions(method: string, style: GraphicStyle | undefined) {
+    const settings = typeof style === "object" && style ? style : {};
+    const checkedDash = (value: unknown, what: string): [number, number] | undefined => {
+      if (value === undefined) return undefined;
+      if (Array.isArray(value) && value.length === 2 && value.every((part) => typeof part === "number" && part > 0)) return [value[0], value[1]];
+      this.logger.log(`vizRep: ${method} ${what} needs [dash length, gap length], both positive; drawn solid`, "error");
+      return undefined;
+    };
+    let depth: number | undefined;
+    if (settings.depth !== undefined) {
+      if (typeof settings.depth === "number" && settings.depth > 0) depth = settings.depth;
+      else this.logger.log(`vizRep: ${method} needs a positive depth (got ${String(settings.depth)}); drawn flat`, "error");
+    }
+    const outline = outlineOf(style);
+    const outlineDash = typeof settings.outline === "object" && settings.outline ? settings.outline.dash : undefined;
+    return {
+      depth,
+      dash: checkedDash(settings.dash, "dash"),
+      outline: outline && { ...outline, dash: checkedDash(outlineDash, "outline dash") },
+    };
   }
 
   /** True when every size is a positive number; logs the first that is not. */
