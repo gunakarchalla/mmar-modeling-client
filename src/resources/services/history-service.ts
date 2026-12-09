@@ -10,6 +10,7 @@ import { eventBus } from "./event-bus";
 import { runExclusive } from "./draw-lock";
 import { logger } from "./logger";
 import { describeError } from "@/resources/util/describe-error";
+import { applyScale, portUuidsOf } from "@/resources/util/object-scale";
 import { sharedDocService } from "@/resources/collaboration/shared-doc-service";
 import { applyLocalChangeToYDoc, type LocalChangeType } from "@/resources/collaboration/y-mapping";
 import { useHistoryStore } from "@/resources/store/historyStore";
@@ -442,7 +443,9 @@ export class HistoryService {
       | { x: number; y: number; z: number }
       | undefined;
     if (scale) {
-      object.scale.set(scale.x, scale.y, scale.z);
+      // Labels and buttons keep their size, by the rule every scaling path shares; this
+      // used to set the object's scale alone, leaving them stretched until a redraw.
+      applyScale(object, scale, portUuidsOf(json));
       object.userData.custom_variables = { ...(object.userData.custom_variables ?? {}), scale };
     }
 

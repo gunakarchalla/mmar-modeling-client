@@ -231,6 +231,8 @@ export class SharedDocService {
         access,
         cursor: { active: false },
         selection: { uuid: null },
+        // What this client is moving, turning or resizing (engine/transform-state).
+        transforms: [],
       });
     } catch {
       // ignore decode errors (e.g. in test environments)

@@ -6,6 +6,9 @@ import { metaUtility } from "./meta-utility";
 import { fileUtility } from "./file-utility";
 import { logger } from "./logger";
 import { referenceTarget } from "@/resources/util/scene-walk";
+import { applyScale, portUuidsOf } from "@/resources/util/object-scale";
+import { getTransformState as transformStateOf, type TransformState } from "@/engine/transform-state";
+import * as THREE from "three";
 
 /** How long a redraw request waits on an in-flight update before going ahead anyway. */
 const CLAIM_VIZREP_TIMEOUT_MS = 2000;
@@ -19,7 +22,10 @@ const CLAIM_VIZREP_TIMEOUT_MS = 2000;
  *
  * The `attrval*` family reads attribute values (by meta uuid, by meta name, or for an
  * arbitrary instance), the relation helpers walk incoming and outgoing relations, and
- * the `checkForVisualizationUpdate*` pair asks the vizRep pipeline for a redraw.
+ * the `checkForVisualizationUpdate*` pair asks the vizRep pipeline for a redraw. The
+ * `set{Position,Rotation,Scale}ByInstanceUUID` setters place class and port instances
+ * (`setRotationInDegreesByInstanceUUID` takes angles instead of a quaternion), and
+ * `getTransformState` tells whether someone is transforming one right now.
  */
 export class ExpressionUtility {
   private globalObjectInstance = globalObject;
@@ -142,6 +148,140 @@ export class ExpressionUtility {
     // rejection out of Animator.animate and took the rest of the frame with it.
     if (!attributeInstance) return;
     attributeInstance.value = value;
+  }
+
+  /**
+   * Moves a class or port instance to a position, in the same coordinates as its
+   * `coordinates_2d` (a port's are relative to its class). The render loop then stores
+   * the position, re-routes the relation lines, tells collaborators and marks the scene
+   * for saving, as after a drag.
+   *
+   * No checks on purpose: when to move an object is the caller's decision, made with
+   * `getTransformState`. Moved while someone drags it, the object flickers, because the
+   * gizmo puts it back under the pointer on the next pointer move. Not an undo step of
+   * its own. Does nothing when the open scene holds no such class or port instance —
+   * for a mechanism, the ordinary race with a deletion.
+   *
+   * @param {string} instanceUUID - The UUID of a class or port instance in the open scene.
+   * @param {number} x - Numbers, or strings holding numbers (attribute values are strings).
+   * @param {number} y
+   * @param {number} z
+   */
+  async setPositionByInstanceUUID(instanceUUID: string, x: number, y: number, z: number): Promise<void> {
+    const [px, py, pz] = this.numbers("setPositionByInstanceUUID", x, y, z);
+    const target = await this.transformTarget(instanceUUID);
+    if (!target) return;
+    target.object.position.set(px, py, pz);
+    this.globalObjectInstance.render = true;
+  }
+
+  /**
+   * Turns a class or port instance to a rotation, given as a quaternion in the same form
+   * as its `rotation` (x, y, z, w). It is normalised, and (0, 0, 0, 0) is no rotation.
+   * Otherwise as `setPositionByInstanceUUID`: stored, synced and saved by the render
+   * loop, no checks, no undo step of its own.
+   *
+   * @param {string} instanceUUID - The UUID of a class or port instance in the open scene.
+   * @param {number} x - Numbers, or strings holding numbers.
+   * @param {number} y
+   * @param {number} z
+   * @param {number} w
+   */
+  async setRotationByInstanceUUID(instanceUUID: string, x: number, y: number, z: number, w: number): Promise<void> {
+    const [qx, qy, qz, qw] = this.numbers("setRotationByInstanceUUID", x, y, z, w);
+    const target = await this.transformTarget(instanceUUID);
+    if (!target) return;
+    target.object.quaternion.set(qx, qy, qz, qw).normalize();
+    this.globalObjectInstance.render = true;
+  }
+
+  /**
+   * Turns a class or port instance to a rotation given as angles in degrees about the
+   * x, y and z axes, applied in that order (three.js's default "XYZ" Euler order). For
+   * turning in the drawing plane, only `z` is needed. Stored as a quaternion like every
+   * rotation; otherwise as `setRotationByInstanceUUID`.
+   *
+   * @param {string} instanceUUID - The UUID of a class or port instance in the open scene.
+   * @param {number} x - Degrees; numbers, or strings holding numbers.
+   * @param {number} y
+   * @param {number} z
+   */
+  async setRotationInDegreesByInstanceUUID(instanceUUID: string, x: number, y: number, z: number): Promise<void> {
+    const [dx, dy, dz] = this.numbers("setRotationInDegreesByInstanceUUID", x, y, z);
+    const target = await this.transformTarget(instanceUUID);
+    if (!target) return;
+    const radians = THREE.MathUtils.degToRad;
+    target.object.quaternion.setFromEuler(new THREE.Euler(radians(dx), radians(dy), radians(dz), "XYZ"));
+    this.globalObjectInstance.render = true;
+  }
+
+  /**
+   * Resizes a class or port instance, in the same form as its `custom_variables.scale`.
+   * Its labels and buttons keep their size, as after a resize with the gizmo. A factor
+   * of 0 is refused: nothing drawn at that size could be seen, or sized back. Otherwise
+   * as `setPositionByInstanceUUID`: stored, synced and saved by the render loop, no
+   * checks, no undo step of its own.
+   *
+   * @param {string} instanceUUID - The UUID of a class or port instance in the open scene.
+   * @param {number} x - Numbers, or strings holding numbers.
+   * @param {number} y
+   * @param {number} z
+   */
+  async setScaleByInstanceUUID(instanceUUID: string, x: number, y: number, z: number): Promise<void> {
+    const [sx, sy, sz] = this.numbers("setScaleByInstanceUUID", x, y, z);
+    if (sx === 0 || sy === 0 || sz === 0) {
+      throw new Error(`setScaleByInstanceUUID: a scale factor of 0 cannot be shown or undone (got ${sx}, ${sy}, ${sz})`);
+    }
+    const target = await this.transformTarget(instanceUUID);
+    if (!target) return;
+    applyScale(target.object, { x: sx, y: sy, z: sz }, portUuidsOf(target.instance));
+    this.globalObjectInstance.render = true;
+  }
+
+  /**
+   * Whether anyone — the local user, or a collaborator in a shared scene — is moving,
+   * turning or resizing an instance right now: `{ moving, rotating, scaling }`. For
+   * stored code to leave the object alone meanwhile, e.g. before calling
+   * `setPositionByInstanceUUID`. It describes this moment, not an event: a mechanism,
+   * running about once a second, sees only a transform still going on when it runs.
+   *
+   * @param {string} instanceUUID - The UUID of any instance.
+   */
+  async getTransformState(instanceUUID: string): Promise<TransformState> {
+    return transformStateOf(instanceUUID);
+  }
+
+  /**
+   * The drawn object of a class or port instance of the open scene, with the instance.
+   * Undefined for anything else (a relation's line is routed, not placed) and when the
+   * instance is gone.
+   */
+  private async transformTarget(instanceUUID: string): Promise<{ object: THREE.Object3D; instance: ObjectInstance } | undefined> {
+    const sceneInstance = this.globalObjectInstance.tabContext[this.globalObjectInstance.selectedTab]?.sceneInstance;
+    if (!sceneInstance) return undefined;
+    const instance: ObjectInstance | undefined =
+      sceneInstance.class_instances.find((candidate) => candidate.uuid === instanceUUID) ??
+      (await this.instanceUtility.getAllPortInstancesOfTabContext()).find((port) => port.uuid === instanceUUID);
+    if (!instance) return undefined;
+    const object = this.globalObjectInstance.scene?.getObjectByProperty("uuid", instanceUUID);
+    return object ? { object, instance } : undefined;
+  }
+
+  /**
+   * The arguments as numbers, or an error naming the call. Strings holding numbers are
+   * accepted, because attribute values — what stored code mostly computes from — are
+   * strings.
+   */
+  private numbers(method: string, ...values: unknown[]): number[] {
+    const numbers = values.map((value) => {
+      if (typeof value === "number") return value;
+      if (typeof value === "string" && value.trim() !== "") return Number(value);
+      return NaN;
+    });
+    if (!numbers.every(Number.isFinite)) {
+      throw new Error(`${method}: expected ${values.length} numbers, got ${JSON.stringify(values)}`);
+    }
+    return numbers;
   }
 
   /**

@@ -435,12 +435,19 @@ you mutate a mesh, set it (or wait up to a second for the heartbeat). Each drawn
 4. snapshots every drag object's position, quaternion and scale into flat arrays and
    compares them with the previous frame's (positions with a tolerance of 0.01,
    rotations and scales with 1e-4);
-5. if a position changed, a relation is being drawn, or `objectScaled` is set:
-   re-routes every relation line (`setPos`) and has
+5. if a position, rotation or scale changed, a relation is being drawn, or
+   `objectScaled` is set: re-routes every relation line (`setPos`) and has
    [coordinates-updater](src/engine/coordinates-updater.ts) **write the new positions
    back onto the gds instances**. Rotations and scales get the same write-back when
    their own arrays changed. Each write-back also publishes the change to collaborators
    and flags the scene dirty.
+
+   Lines end on their objects' outlines, and moving, turning and resizing all change
+   where an outline is, so any transform re-routes them, whoever made it: a drag,
+   undo/redo, a collaborator or stored code. Nothing that transforms an object has to
+   raise a flag. `objectScaled` is only for what the arrays cannot see: a redraw that
+   gave an object a new shape (vizrep-update-checker) and a relation just finished
+   (interaction-handler).
 
 Step 5 means a drag reaches the gds instance a frame *after* the mouse-up. Undo has to
 account for that ([`afterTransformSync`](#undoredo)).
@@ -539,6 +546,19 @@ expression API: **mechanisms** (attribute values of the Mechanism type, run by t
 loop while `runMechanism` is set; `mechanism-utility`), **procedures** (the Algorithms
 dialog; `procedure-utility`) and **simulations** (button objects clicked in
 SimulationMode; `simulation-utility`).
+
+Stored code places objects through three setters, `setPositionByInstanceUUID`,
+`setRotationByInstanceUUID` (a quaternion, like `rotation`) and `setScaleByInstanceUUID`,
+plus `setRotationInDegreesByInstanceUUID` for angles about x, y and z ("XYZ" order).
+They set the drawn object of a class or port instance of the open scene and leave the
+rest to the render loop, which stores, syncs and saves the change and re-routes the
+lines. They check nothing about drags and record no undo step: when to move an object is
+the metamodel's decision, made with `getTransformState(uuid)`, which says whether anyone
+is moving, turning or resizing it right now. That reads the gizmo and the XR hands live
+and, in a shared scene, what peers announce in their awareness state (`transforms`), set
+on every drag start and end ([transform-state.ts](src/engine/transform-state.ts)). Every
+path that scales an object, drawing included, keeps its labels and buttons at their size
+by one rule in [object-scale.ts](src/resources/util/object-scale.ts).
 
 A procedure's only reach into the app is that API, so three calls exist just for it:
 `log` writes to the log window, `loadAllSceneInstances` fills the lazy scene tree so a
@@ -1197,8 +1217,9 @@ allocated per ray.
 
 **3. Throttle anything a drag can trigger.** Transform write-backs log at most once per
 instance per 500 ms; unthrottled, a two-second drag re-rendered the log panel over a
-hundred times. Cursor broadcasts go out at most every 33 ms. The gizmo's `change` event
-sets `objectScaled` (which re-routes every line) only during a real drag.
+hundred times. Cursor broadcasts go out at most every 33 ms. The gizmo's `change` event,
+which three fires for far more than a drag (hovering an axis, switching mode), raises no
+flag: lines re-route only when an object actually moved, turned or was resized.
 
 **4. Bursts become one render.** `logStore` caps at 500 entries and gives each an `id`.
 LogWindow reads it through `useThrottledLogArray`, which coalesces a burst of log calls

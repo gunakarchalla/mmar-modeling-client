@@ -6,7 +6,8 @@
 // modeling client's expression helpers branch on `instanceof ClassInstance /
 // RelationclassInstance`, so the fixtures must carry real class identity.
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { SceneInstance, ClassInstance, RelationclassInstance } from "@gds";
+import * as THREE from "three";
+import { SceneInstance, ClassInstance, RelationclassInstance, PortInstance } from "@gds";
 
 const mocks = vi.hoisted(() => ({
   globalObject: {} as any,
@@ -231,5 +232,111 @@ describe("ExpressionUtility — helpers for reading related instances and tables
 
   it("self is undefined outside a vizRep", async () => {
     expect(await expressionUtility.self()).toBeUndefined();
+  });
+});
+
+/**
+ * The transform setters place a class or port instance's drawn object and leave the rest
+ * (storing, syncing, line routing) to the render loop; they check nothing about drags,
+ * which is `getTransformState`'s job.
+ */
+describe("ExpressionUtility — transform setters and getTransformState", () => {
+  let objectA: THREE.Mesh;
+  let label: THREE.Object3D;
+  let port: THREE.Mesh;
+  let line: THREE.Object3D;
+
+  beforeEach(() => {
+    const scene = new THREE.Scene();
+    objectA = new THREE.Mesh();
+    objectA.uuid = "A";
+    label = new THREE.Object3D();
+    port = new THREE.Mesh();
+    port.uuid = "P";
+    port.scale.set(3, 3, 3); // as the port's own setScale left it
+    objectA.add(label, port);
+    line = new THREE.Object3D();
+    line.uuid = "R";
+    scene.add(objectA, line);
+
+    const sceneInstance = mocks.globalObject.tabContext[0].sceneInstance as SceneInstance;
+    sceneInstance.class_instances[0].port_instance.push(PortInstance.fromJS({ uuid: "P", uuid_port: "metaP" }) as PortInstance);
+    Object.assign(mocks.globalObject, { scene, render: false, transformControls: undefined, sharedDocServiceRef: null, camera: undefined });
+  });
+
+  it("setPositionByInstanceUUID moves the instance's object and asks for a frame", async () => {
+    await expressionUtility.setPositionByInstanceUUID("A", 1, 2, 3);
+
+    expect(objectA.position.toArray()).toEqual([1, 2, 3]);
+    expect(mocks.globalObject.render).toBe(true);
+  });
+
+  it("accepts numbers held in strings, as attribute values are", async () => {
+    await expressionUtility.setPositionByInstanceUUID("A", "4" as unknown as number, " -1.5 " as unknown as number, "0" as unknown as number);
+
+    expect(objectA.position.toArray()).toEqual([4, -1.5, 0]);
+  });
+
+  it("moves a port too", async () => {
+    await expressionUtility.setPositionByInstanceUUID("P", 0.5, 0, 0);
+
+    expect(port.position.x).toBe(0.5);
+  });
+
+  it("setRotationByInstanceUUID sets a normalised quaternion", async () => {
+    await expressionUtility.setRotationByInstanceUUID("A", 0, 0, 2, 2);
+
+    expect(objectA.quaternion.z).toBeCloseTo(Math.SQRT1_2);
+    expect(objectA.quaternion.w).toBeCloseTo(Math.SQRT1_2);
+    expect(mocks.globalObject.render).toBe(true);
+  });
+
+  it("setRotationInDegreesByInstanceUUID turns by degrees about x, y and z, in that order", async () => {
+    await expressionUtility.setRotationInDegreesByInstanceUUID("A", 0, 0, 90);
+
+    expect(objectA.quaternion.z).toBeCloseTo(Math.SQRT1_2);
+    expect(objectA.quaternion.w).toBeCloseTo(Math.SQRT1_2);
+    expect(mocks.globalObject.render).toBe(true);
+
+    await expressionUtility.setRotationInDegreesByInstanceUUID("A", "30" as unknown as number, 45, -60);
+
+    const expected = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 6, Math.PI / 4, -Math.PI / 3, "XYZ"));
+    expect(objectA.quaternion.angleTo(expected)).toBeCloseTo(0);
+    await expect(expressionUtility.setRotationInDegreesByInstanceUUID("A", 0, 0, "ninety" as unknown as number)).rejects.toThrow("setRotationInDegreesByInstanceUUID");
+  });
+
+  it("setScaleByInstanceUUID keeps labels at their size and leaves ports to their own scale", async () => {
+    await expressionUtility.setScaleByInstanceUUID("A", 2, 4, 1);
+
+    expect(objectA.scale.toArray()).toEqual([2, 4, 1]);
+    expect(label.scale.toArray()).toEqual([0.5, 0.25, 1]);
+    expect(port.scale.toArray()).toEqual([3, 3, 3]);
+    expect(mocks.globalObject.render).toBe(true);
+  });
+
+  it("leaves relations and missing instances alone", async () => {
+    await expressionUtility.setPositionByInstanceUUID("R", 9, 9, 9);
+    await expressionUtility.setPositionByInstanceUUID("deleted-meanwhile", 9, 9, 9);
+
+    expect(line.position.toArray()).toEqual([0, 0, 0]);
+    expect(mocks.globalObject.render).toBe(false);
+  });
+
+  it("refuses values that are not numbers, and a scale factor of 0, naming the call", async () => {
+    await expect(expressionUtility.setPositionByInstanceUUID("A", 1, undefined as unknown as number, 3)).rejects.toThrow("setPositionByInstanceUUID");
+    await expect(expressionUtility.setRotationByInstanceUUID("A", 0, 0, 0, "" as unknown as number)).rejects.toThrow("setRotationByInstanceUUID");
+    await expect(expressionUtility.setScaleByInstanceUUID("A", 1, 0, 1)).rejects.toThrow("setScaleByInstanceUUID");
+
+    expect(objectA.position.toArray()).toEqual([0, 0, 0]);
+    expect(objectA.scale.toArray()).toEqual([1, 1, 1]);
+  });
+
+  it("does not check for a drag: that is getTransformState's job", async () => {
+    mocks.globalObject.transformControls = { dragging: true, object: objectA, mode: "translate" };
+
+    expect(await expressionUtility.getTransformState("A")).toEqual({ moving: true, rotating: false, scaling: false });
+    expect(await expressionUtility.getTransformState("B")).toEqual({ moving: false, rotating: false, scaling: false });
+    await expressionUtility.setPositionByInstanceUUID("A", 5, 0, 0);
+    expect(objectA.position.x).toBe(5);
   });
 });

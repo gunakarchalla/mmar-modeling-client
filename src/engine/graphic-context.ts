@@ -17,6 +17,7 @@ import { instanceUtility } from "@/resources/services/instance-utility";
 import { logger } from "@/resources/services/logger";
 import { expressionUtility } from "@/resources/services/expression-utility";
 import { vizRepReads } from "@/engine/vizrep-reads";
+import { counterScaleChildren, portUuidsOf } from "@/resources/util/object-scale";
 
 /**
  * The `gc` object every meta object's `vizRep(gc)` code string is evaluated against
@@ -1476,19 +1477,9 @@ export class GraphicContext {
       custom_variables["scale"] = object.scale;
     }
 
-    // Labels and buttons keep their own size whatever the parent's: each child is scaled
-    // by the inverse of the parent's scale, and one carrying a scale of its own keeps that
-    // (as the scale gizmo does; the check here looked for a key named "key"). Attached
-    // ports are left alone: each is an instance sized by its own setScale. Only direct
-    // children: walking the whole tree also gave a port's labels the inverse of the
-    // CLASS's scale, on top of the port's own.
-    const ports = new Set(((instance as ClassInstance).port_instance ?? []).map((port) => port.uuid));
-    for (const child of object.children) {
-      if (ports.has(child.uuid)) continue;
-      const ownScale = child.userData?.custom_variables?.["scale"];
-      if (ownScale) child.scale.set(ownScale.x, ownScale.y, ownScale.z);
-      else child.scale.set(1 / object.scale.x, 1 / object.scale.y, 1 / object.scale.z);
-    }
+    // Labels and buttons keep their own size whatever the parent's; attached ports keep
+    // theirs. The rule is shared with every other path that scales an object.
+    counterScaleChildren(object, portUuidsOf(instance));
   }
 
   /**

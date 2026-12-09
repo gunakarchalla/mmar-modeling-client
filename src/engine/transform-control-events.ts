@@ -7,6 +7,7 @@ import { eventBus } from "@/resources/services/event-bus";
 import { publishLocalChange } from "@/resources/collaboration/local-change-publisher";
 import { locallyDraggedAxes, type Axis } from "@/resources/collaboration/drag-reconciler";
 import type { LocalChangeType } from "@/resources/collaboration/y-mapping";
+import { counterScaleChildren, portUuidsOf } from "@/resources/util/object-scale";
 
 /**
  * Reacts to the transform gizmo: `onTransformControlsPropertyChange` on every frame of
@@ -33,15 +34,8 @@ import type { LocalChangeType } from "@/resources/collaboration/y-mapping";
       this.globalSelectedObject.getObject();
       //set scale of y to scale of x -> proportional scale
       this.globalSelectedObject.object.scale.setY(this.globalSelectedObject.object.scale.x);
-      // `objectScaled` forces the animator to re-route EVERY relation line next frame,
-      // which is the right thing while the user is resizing or rotating (the line ends
-      // are trimmed to the object's surface, so they move even though its position does
-      // not) but is pure waste otherwise. three fires 'change' for far more than a drag
-      // — hovering an axis, switching mode, attaching to a new object all dispatch it —
-      // and each of those used to buy a full re-route of the whole scene's lines.
-      if (this.globalObjectInstance.transformControls?.dragging) {
-        this.globalObjectInstance.objectScaled = true;
-      }
+      // Nothing to flag for the relation lines: the animator re-routes them whenever an
+      // object's position, rotation or scale changes, which covers every frame of a drag.
     }
 
     this.globalObjectInstance.render = true;
@@ -77,23 +71,15 @@ import type { LocalChangeType } from "@/resources/collaboration/y-mapping";
       this.reassertDraggedAxes(object, instance, draggedAxes);
     }
 
-    // In scale mode the children must be counter-scaled to keep their absolute size.
-    // Children carrying a scale of their own are left alone.
+    // In scale mode the labels and buttons are counter-scaled to keep their absolute
+    // size, by the same rule drawing uses (object-scale).
     if (mode == "scale") {
       if (!object.userData.custom_variables) {
         object.userData.custom_variables = {};
       }
       object.userData.custom_variables.scale = object.scale;
-      object.traverse((child: THREE.Object3D) => {
-        if (child == object) return;
-        const ownScale: THREE.Vector3 | undefined = child.userData?.custom_variables?.["scale"];
-        if (ownScale) {
-          child.scale.set(ownScale.x, ownScale.y, ownScale.z);
-        } else {
-          const newScale: THREE.Vector3 = new THREE.Vector3(1, 1, 1).divide(object.scale);
-          child.scale.set(newScale.x, newScale.y, newScale.z);
-        }
-      });
+      const instance = await this.findOwningInstance(object);
+      counterScaleChildren(object, instance?.uuid == object.uuid ? portUuidsOf(instance) : []);
       // Refresh the selection box around the resized object.
       this.globalSelectedObject.getObject();
     }
@@ -106,11 +92,9 @@ import type { LocalChangeType } from "@/resources/collaboration/y-mapping";
 
     // Re-route the relation lines once more now the drag is finished. The scale branch
     // above counter-scales the object's children, and a child can be a line's end point,
-    // so the route can still change after the last drag frame. This used to happen by
-    // accident: three sets `dragging` and `axis` right after this handler, both of which
-    // dispatch 'change', and the handler for that raised this flag unconditionally.
-    // `onTransformControlsPropertyChange` now only raises it for actual drag frames, so
-    // the end of the drag has to say so itself.
+    // so the route can still change after the last drag frame. The animator notices a
+    // watched child's new scale by itself; this once-per-drag request also covers one it
+    // does not watch.
     this.globalObjectInstance.objectScaled = true;
     this.globalObjectInstance.render = true;
 
