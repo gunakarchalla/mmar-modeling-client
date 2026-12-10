@@ -1,4 +1,4 @@
-import { AttributeInstance, ClassInstance, ObjectInstance, RelationclassInstance, UUID } from "@gds";
+import { AttributeInstance, ClassInstance, ObjectInstance, PortInstance, RelationclassInstance, SceneInstance, UUID } from "@gds";
 import { globalObject } from "@/engine/global-definition";
 import { instanceUtility } from "./instance-utility";
 import { eventBus } from "./event-bus";
@@ -8,7 +8,10 @@ import { logger } from "./logger";
 import { referenceTarget } from "@/resources/util/scene-walk";
 import { applyScale, portUuidsOf } from "@/resources/util/object-scale";
 import { getTransformState as transformStateOf, type TransformState } from "@/engine/transform-state";
+import { markActiveSceneDirty, publishLocalChange } from "@/resources/collaboration/local-change-publisher";
+import type { LocalChangeType } from "@/resources/collaboration/y-mapping";
 import type { SnackbarSeverity } from "@/resources/store/logStore";
+import { useSelectionStore } from "@/resources/store/selectionStore";
 import * as THREE from "three";
 
 /** How long a redraw request waits on an in-flight update before going ahead anyway. */
@@ -29,7 +32,8 @@ function isSnackbarSeverity(severity: string): severity is SnackbarSeverity {
  * nothing in this repository calls them.
  *
  * The `attrval*` family reads attribute values (by meta uuid, by meta name, or for an
- * arbitrary instance), the relation helpers walk incoming and outgoing relations, and
+ * arbitrary instance) and `setAttrvalByInstanceUUID` writes one as the attribute window
+ * does, the relation helpers walk incoming and outgoing relations, and
  * the `checkForVisualizationUpdate*` pair asks the vizRep pipeline for a redraw. The
  * `set{Position,Rotation,Scale}ByInstanceUUID` setters place class and port instances
  * (`setRotationInDegreesByInstanceUUID` takes angles instead of a quaternion), and
@@ -142,22 +146,85 @@ export class ExpressionUtility {
   }
 
   /**
-   * Updates the value of the attribute instance in the local client based on the UUID of any type of instance and the meta attribute UUID.
+   * Writes an attribute value of a class, relation, port or scene instance, by the uuid
+   * of its meta attribute, the way an edit in the attribute window does: stored as text,
+   * shown in an open attribute window, sent to collaborators and saved by the auto-save.
+   * Answers whether the value changed.
    *
-   * @param {string} instanceUUID - The UUID of any type of instance.
+   * A value equal to the stored one changes nothing and sends nothing, so stored code may
+   * write on every run. Unlike an edit in the window: no redraw, no undo step of its own
+   * and no hybrid algorithm. When a vizRep shows the value, ask for a redraw with
+   * `checkForVisualizationUpdateByAttributeUUID` once the writes are done. Collaborators
+   * redraw by themselves when the change reaches them.
+   *
+   * Only the open scene is shared and saved. The value changes in this client only when
+   * the instance belongs to another scene, or when the user may only read this shared
+   * scene, as also while it is offline: it could be neither saved nor relayed. A port's
+   * value is saved but not relayed, since the shared document carries no ports:
+   * collaborators see it when they next load the scene, as after an edit in the window.
+   *
+   * @param {string} instanceUUID - The UUID of a class, relation, port or scene instance.
    * @param {string} metaAttributeUUID - The UUID of the meta attribute.
-   * @param {any} value - The new value of the attribute instance.
+   * @param {any} value - The new value. Anything but a string is stored as its text.
    */
-  async setAttrvalByInstanceUUID(instanceUUID: string, metaAttributeUUID: string, value: any) {
-    const attributeInstance = await this.findAttributeInstance(instanceUUID, metaAttributeUUID);
-    // Nothing to write to. Mechanisms run from the render loop, once per frame, against
-    // whatever the scene holds AT THAT MOMENT — and a delete is a chain of awaited HTTP
-    // calls, so frames are drawn while the cascade is still running and an instance a
+  async setAttrvalByInstanceUUID(instanceUUID: string, metaAttributeUUID: string, value: any): Promise<boolean> {
+    const owner = await this.instanceUtility.getAnyInstance(instanceUUID);
+    const attributeInstance = owner
+      ? await this.instanceUtility.getAttributeInstanceFromAnyInstance(metaAttributeUUID, owner.uuid, "uuid")
+      : undefined;
+    // Nothing to write to. Mechanisms run from the render loop, about once a second,
+    // against whatever the scene holds AT THAT MOMENT — and a delete is a chain of awaited
+    // HTTP calls, so frames are drawn while the cascade is still running and an instance a
     // mechanism names can vanish between two of them. That is a normal race, not a
     // fault, so it is skipped rather than thrown: the exception escaped as an unhandled
     // rejection out of Animator.animate and took the rest of the frame with it.
-    if (!attributeInstance) return;
-    attributeInstance.value = value;
+    if (!owner || !attributeInstance) return false;
+
+    // Text, as `applyFieldChange` stores it; `?? ""` because the value column is nullable.
+    const text = (value ?? "").toString();
+    if (attributeInstance.value === text) return false;
+    attributeInstance.value = text;
+
+    // The attribute window re-reads an instance changed in place only on a bump.
+    useSelectionStore.getState().bump();
+    await this.shareAttributeValue(owner, attributeInstance);
+    return true;
+  }
+
+  /**
+   * What a changed attribute value owes beyond this client, as `applyFieldChange` does it
+   * for an edit in the attribute window: the change for collaborators and the flag for
+   * the auto-save. Only for the open scene, whose session and save these are, and only
+   * while the user may edit it.
+   */
+  private async shareAttributeValue(owner: ObjectInstance, attributeInstance: AttributeInstance): Promise<void> {
+    if (this.globalObjectInstance.currentTabAccess === "read") return;
+    const sceneInstance = this.globalObjectInstance.tabContext[this.globalObjectInstance.selectedTab]?.sceneInstance;
+    if (!sceneInstance) return;
+
+    const attributeUuid = attributeInstance.uuid;
+    const value = attributeInstance.value;
+    let change: LocalChangeType | undefined;
+    // A relation instance is a ClassInstance too, so it is told apart first.
+    if (owner instanceof RelationclassInstance) {
+      if (!sceneInstance.relationclasses_instances.some((candidate) => candidate.uuid === owner.uuid)) return;
+      change = { type: "relation_attribute_value", relationClassInstanceUuid: owner.uuid, attributeUuid, value };
+    } else if (owner instanceof ClassInstance) {
+      if (!sceneInstance.class_instances.some((candidate) => candidate.uuid === owner.uuid)) return;
+      change = { type: "attribute_value", classInstanceUuid: owner.uuid, attributeUuid, value };
+    } else if (owner instanceof SceneInstance) {
+      if (owner.uuid !== sceneInstance.uuid) return;
+      change = { type: "scene_attribute_value", attributeUuid, value };
+    } else if (owner instanceof PortInstance) {
+      if (!(await this.instanceUtility.getAllPortInstancesOfTabContext()).some((port) => port.uuid === owner.uuid)) return;
+    } else {
+      return;
+    }
+
+    // Written while a peer's change is replayed: theirs to save, and sending it would echo it.
+    if (this.globalObjectInstance.sharedDocServiceRef?.forTab(this.globalObjectInstance.selectedTab)?.applyingRemote) return;
+    if (change) publishLocalChange(change);
+    markActiveSceneDirty();
   }
 
   /**

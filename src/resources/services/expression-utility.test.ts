@@ -5,9 +5,9 @@
 // instances are REAL and revived via fromJS, which is the whole point — the
 // modeling client's expression helpers branch on `instanceof ClassInstance /
 // RelationclassInstance`, so the fixtures must carry real class identity.
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as THREE from "three";
-import { SceneInstance, ClassInstance, RelationclassInstance, PortInstance } from "@gds";
+import { SceneInstance, ClassInstance, RelationclassInstance, PortInstance, AttributeInstance } from "@gds";
 
 const mocks = vi.hoisted(() => ({
   globalObject: {} as any,
@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
     deleteClassInstance: vi.fn(async (_instance: unknown): Promise<void> => undefined),
     deleteRelationclassInstance: vi.fn(async (_instance: unknown): Promise<void> => undefined),
   },
+  publishLocalChange: vi.fn((..._changes: unknown[]) => true),
+  markActiveSceneDirty: vi.fn(),
 }));
 
 vi.mock("@/engine/global-definition", () => ({ globalObject: mocks.globalObject }));
@@ -23,11 +25,18 @@ vi.mock("./scene-tree-service", () => ({ loadAllSceneInstances: mocks.loadAllSce
 // The real handler drives graphic-context and the backend; what is tested here is the
 // decision to call it, and what deleteInstanceByUUID does around the call.
 vi.mock("@/engine/deletion-handler", () => ({ deletionHandler: mocks.deletionHandler }));
+// What a change does to the shared document is y-mapping's (y-mapping.test.ts); here,
+// which change setAttrvalByInstanceUUID sends, and when it flags the scene for saving.
+vi.mock("@/resources/collaboration/local-change-publisher", () => ({
+  publishLocalChange: mocks.publishLocalChange,
+  markActiveSceneDirty: mocks.markActiveSceneDirty,
+}));
 
 import { expressionUtility } from "./expression-utility";
 import { eventBus } from "./event-bus";
 import { globalStateObject } from "@/engine/global-state-object";
 import { useLogStore } from "@/resources/store/logStore";
+import { useSelectionStore } from "@/resources/store/selectionStore";
 
 // A tiny model: class A --R--> class B, where A carries a "label" attribute.
 function buildSceneInstance(): SceneInstance {
@@ -448,5 +457,128 @@ describe("ExpressionUtility — deleteInstanceByUUID", () => {
 
     expect(await expressionUtility.deleteInstanceByUUID("A")).toBe(true);
     expect(await expressionUtility.deleteInstanceByUUID("R")).toBe(true);
+  });
+});
+
+describe("ExpressionUtility — setAttrvalByInstanceUUID", () => {
+  const openScene = () => mocks.globalObject.tabContext[0].sceneInstance as SceneInstance;
+  const attribute = (uuid: string, uuid_attribute: string) =>
+    AttributeInstance.fromJS({ uuid, uuid_attribute, name: uuid_attribute, value: "" }) as AttributeInstance;
+
+  beforeEach(() => {
+    mocks.publishLocalChange.mockClear();
+    mocks.markActiveSceneDirty.mockClear();
+    Object.assign(mocks.globalObject, { currentTabAccess: null, sharedDocServiceRef: null });
+  });
+
+  afterEach(() => {
+    mocks.globalObject.sharedDocServiceRef = null;
+  });
+
+  it("stores the value as text, refreshes the attribute window, sends it and flags the scene for saving", async () => {
+    const revision = useSelectionStore.getState().revision;
+
+    expect(await expressionUtility.setAttrvalByInstanceUUID("A", "attr-1", 3)).toBe(true);
+
+    expect(await expressionUtility.attrvalByInst("attr-1", "A")).toBe("3");
+    expect(useSelectionStore.getState().revision).toBe(revision + 1);
+    expect(mocks.publishLocalChange).toHaveBeenCalledWith({ type: "attribute_value", classInstanceUuid: "A", attributeUuid: "ai-A", value: "3" });
+    expect(mocks.markActiveSceneDirty).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a relation's and the scene's own attributes as their kinds of change", async () => {
+    openScene().relationclasses_instances[0].attribute_instance.push(attribute("ai-R", "attr-R"));
+    openScene().attribute_instances.push(attribute("ai-S", "attr-S"));
+
+    expect(await expressionUtility.setAttrvalByInstanceUUID("R", "attr-R", "relation value")).toBe(true);
+    expect(await expressionUtility.setAttrvalByInstanceUUID("scene-1", "attr-S", "scene value")).toBe(true);
+
+    expect(mocks.publishLocalChange.mock.calls).toEqual([
+      [{ type: "relation_attribute_value", relationClassInstanceUuid: "R", attributeUuid: "ai-R", value: "relation value" }],
+      [{ type: "scene_attribute_value", attributeUuid: "ai-S", value: "scene value" }],
+    ]);
+    expect(mocks.markActiveSceneDirty).toHaveBeenCalledTimes(2);
+  });
+
+  it("changes and sends nothing when the value is already the stored one, so code may write on every run", async () => {
+    const revision = useSelectionStore.getState().revision;
+
+    expect(await expressionUtility.setAttrvalByInstanceUUID("A", "attr-1", "hello")).toBe(false);
+
+    expect(useSelectionStore.getState().revision).toBe(revision);
+    expect(mocks.publishLocalChange).not.toHaveBeenCalled();
+    expect(mocks.markActiveSceneDirty).not.toHaveBeenCalled();
+  });
+
+  it("answers false for an instance that is gone, and for an attribute the instance lacks", async () => {
+    expect(await expressionUtility.setAttrvalByInstanceUUID("deleted-meanwhile", "attr-1", "x")).toBe(false);
+    expect(await expressionUtility.setAttrvalByInstanceUUID("B", "attr-1", "x")).toBe(false);
+
+    expect(mocks.publishLocalChange).not.toHaveBeenCalled();
+    expect(mocks.markActiveSceneDirty).not.toHaveBeenCalled();
+  });
+
+  it("saves a port's attribute without sending it: the shared document carries no ports", async () => {
+    const port = PortInstance.fromJS({ uuid: "P", uuid_port: "metaP", attribute_instances: [] }) as PortInstance;
+    port.attribute_instances.push(attribute("ai-P", "attr-P"));
+    openScene().class_instances[0].port_instance.push(port);
+
+    expect(await expressionUtility.setAttrvalByInstanceUUID("P", "attr-P", "open")).toBe(true);
+
+    expect(port.attribute_instances[0].value).toBe("open");
+    expect(mocks.publishLocalChange).not.toHaveBeenCalled();
+    expect(mocks.markActiveSceneDirty).toHaveBeenCalledTimes(1);
+  });
+
+  it("changes only this client in a shared scene the user may only read, as while it is offline", async () => {
+    mocks.globalObject.currentTabAccess = "read";
+
+    expect(await expressionUtility.setAttrvalByInstanceUUID("A", "attr-1", "seen here only")).toBe(true);
+
+    expect(await expressionUtility.attrvalByInst("attr-1", "A")).toBe("seen here only");
+    expect(mocks.publishLocalChange).not.toHaveBeenCalled();
+    expect(mocks.markActiveSceneDirty).not.toHaveBeenCalled();
+  });
+
+  it("changes an instance of a scene that is not the open one in this client only", async () => {
+    const other = SceneInstance.fromJS({
+      uuid: "scene-2",
+      name: "Other Scene",
+      uuid_scene_type: "st-1",
+      class_instances: [
+        { uuid: "C", uuid_class: "metaA", attribute_instance: [{ uuid: "ai-C", uuid_attribute: "attr-1", name: "label", value: "" }], port_instance: [] },
+      ],
+      relationclasses_instances: [],
+      role_instances: [],
+      attribute_instances: [],
+      port_instances: [],
+    }) as SceneInstance;
+    mocks.globalObject.sceneTree[0].children.push(other);
+
+    expect(await expressionUtility.setAttrvalByInstanceUUID("C", "attr-1", "elsewhere")).toBe(true);
+
+    expect(await expressionUtility.attrvalByInst("attr-1", "C")).toBe("elsewhere");
+    expect(mocks.publishLocalChange).not.toHaveBeenCalled();
+    expect(mocks.markActiveSceneDirty).not.toHaveBeenCalled();
+  });
+
+  it("neither sends nor saves what is written while a peer's change is being applied", async () => {
+    mocks.globalObject.currentTabAccess = "edit";
+    mocks.globalObject.sharedDocServiceRef = { forTab: () => ({ applyingRemote: true }) };
+
+    expect(await expressionUtility.setAttrvalByInstanceUUID("A", "attr-1", "during a replay")).toBe(true);
+
+    expect(mocks.publishLocalChange).not.toHaveBeenCalled();
+    expect(mocks.markActiveSceneDirty).not.toHaveBeenCalled();
+  });
+
+  it("does not redraw: when to ask for one is the caller's decision", async () => {
+    const requests: unknown[] = [];
+    const subscription = eventBus.subscribe("checkForVizRepUpdateByAttributeInstance", (payload) => requests.push(payload));
+
+    await expressionUtility.setAttrvalByInstanceUUID("A", "attr-1", "changed");
+    subscription.dispose();
+
+    expect(requests).toHaveLength(0);
   });
 });
