@@ -28,7 +28,7 @@ vi.mock("@/engine/interaction-handler", () => ({ interactionHandler: { onDocumen
 vi.mock("@/engine/resize", () => ({ resize: { resize: mocks.resize } }));
 vi.mock("@/engine/ar-initiator", () => ({ arInitiator: { enableXR: vi.fn(), render: vi.fn() } }));
 vi.mock("@/engine/scene-initiator", () => ({ sceneInitiator: { sceneInit: vi.fn(), initTransformControls: vi.fn() } }));
-vi.mock("@/resources/services/logger", () => ({ logger: { log: vi.fn() } }));
+vi.mock("@/resources/services/logger", () => ({ logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() } }));
 
 import { initiator } from "./initiator";
 

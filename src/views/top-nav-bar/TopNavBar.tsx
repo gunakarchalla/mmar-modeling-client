@@ -63,7 +63,7 @@ function buildMenus(openDialog: (name: DialogName) => void): MenuDef[] {
           onSelect: () =>
             void persistencyHandler
               .saveToTextfile()
-              .catch((err) => logger.log(describeError(err), "error")),
+              .catch((err) => logger.error(describeError(err))),
         },
         { label: "Import Model", icon: "upload", dialog: "importModel" },
         { label: "Import Metamodel", icon: "upload", dialog: "importMetamodel" },
@@ -74,7 +74,7 @@ function buildMenus(openDialog: (name: DialogName) => void): MenuDef[] {
           onSelect: () =>
             void persistencyHandler
               .saveAllOpenModelInstancesToTextfile()
-              .catch((err) => logger.log(describeError(err), "error")),
+              .catch((err) => logger.error(describeError(err))),
         },
       ],
     },

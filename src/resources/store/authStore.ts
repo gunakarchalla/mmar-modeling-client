@@ -4,6 +4,7 @@ import { backendService } from "@/resources/services/backend-service";
 import { getToken, setToken, clearToken } from "@/resources/services/token";
 import { eventBus } from "@/resources/services/event-bus";
 import { useLogStore } from "./logStore";
+import { logger } from "@/resources/services/logger";
 import { describeError } from "@/resources/util/describe-error";
 
 /** Decoded-JWT view of the logged-in user. */
@@ -71,7 +72,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return true;
     } catch (error) {
       // Wrong credentials come back as a non-ok response, which backendService throws on.
-      useLogStore.getState().log(`Login failed: ${describeError(error)}`, "error");
+      logger.error(`Login failed: ${describeError(error)}`);
       return false;
     }
   },

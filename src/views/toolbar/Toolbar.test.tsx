@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   deletionHandler: { onPressDelete: vi.fn() },
   globalObject: { threeDimensional: false, autoSave: true, selectedTab: -1 },
   globalStateObject: { setState: vi.fn() },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
   historyService: { undo: vi.fn(async () => undefined), redo: vi.fn(async () => undefined) },
   sharedDocService: { forTab: vi.fn(() => null) },
 }));

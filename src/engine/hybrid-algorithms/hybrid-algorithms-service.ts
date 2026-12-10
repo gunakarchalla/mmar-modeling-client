@@ -70,7 +70,7 @@ export class HybridAlgorithmsService {
             await this.urdfPoseService.tryUpdateRobotFromJointOriginEdit(firstClassInstance, attributeInstance!);
           }
         } catch (err) {
-          this.logger?.log(`Error handling table attribute change for URDF pose update: ${describeError(err)}`, "error");
+          this.logger?.error(`Error handling table attribute change for URDF pose update: ${describeError(err)}`);
         }
         return;
       }

@@ -84,7 +84,7 @@ export class RoboticsystemAlgorithms {
       try {
         robot = urdfLoader.parse(xmlText);
       } catch (parseErr) {
-        this.logger?.log(`Failed to parse URDF via urdf-loader: ${describeError(parseErr)}`, "error");
+        this.logger?.error(`Failed to parse URDF via urdf-loader: ${describeError(parseErr)}`);
         return;
       }
 
@@ -120,14 +120,14 @@ export class RoboticsystemAlgorithms {
       // Resolve the meta classes to instantiate for links/joints
       const sceneType = await this.metaUtility.getTabContextSceneType();
       if (!sceneType) {
-        this.logger?.log("No scene type in current tab context", "error");
+        this.logger?.error("No scene type in current tab context");
         return;
       }
       const linkMeta = sceneType.classes.find((c) => (c?.name || "").toLowerCase() === "link");
       const jointMeta = sceneType.classes.find((c) => (c?.name || "").toLowerCase() === "joint");
 
-      if (!linkMeta) this.logger?.log("No meta class named 'link' found in scene type", "error");
-      if (!jointMeta) this.logger?.log("No meta class named 'joint' found in scene type", "error");
+      if (!linkMeta) this.logger?.error("No meta class named 'link' found in scene type");
+      if (!jointMeta) this.logger?.error("No meta class named 'joint' found in scene type");
 
       // Keep URDF positions without aggressive scaling to avoid scattered links.
       // If you later want unit conversion (e.g., meters -> mm), this is the single switch.
@@ -318,7 +318,7 @@ export class RoboticsystemAlgorithms {
       // Draw newly created instances if not yet in scene
       await this.persistencyHandler.checkIfClassinstanceInScene();
     } catch (err) {
-      this.logger?.log(`URDF processing error: ${describeError(err)}`, "error");
+      this.logger?.error(`URDF processing error: ${describeError(err)}`);
       console.error(err);
     }
   }

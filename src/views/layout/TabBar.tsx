@@ -95,7 +95,7 @@ export default function TabBar() {
     if (!renaming) return;
     const { index, value } = renaming;
     setRenaming(null);
-    void renameTab(index, value).catch((err) => logger.log(describeError(err), "error"));
+    void renameTab(index, value).catch((err) => logger.error(describeError(err)));
   }
 
   function onRenameKeyDown(e: KeyboardEvent<HTMLDivElement>) {

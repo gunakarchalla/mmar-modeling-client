@@ -97,7 +97,7 @@ export default function CreateNewSceneDialog() {
       await instanceCreationHandler
         .createMissingSceneAttributeInstances(sceneInstance)
         .catch((error) =>
-          logger.log(`Scene attribute instantiation failed: ${describeError(error)}`, "error"),
+          logger.error(`Scene attribute instantiation failed: ${describeError(error)}`),
         );
 
       // Post the new sceneInstance to the DB if autoSave is enabled.

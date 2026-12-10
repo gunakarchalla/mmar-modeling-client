@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   resize: { resize: vi.fn() },
   globalObject: { render: false, runMechanism: false, tabContext: [] as unknown[] },
   rayHelper: { clearCursor: vi.fn() },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
   hybridAlgorithmsService: { updateHybridAlgorithmAttributes: vi.fn(async () => undefined) },
   observe: vi.fn(),
   disconnect: vi.fn(),
@@ -99,7 +99,7 @@ describe("ThreeCanvas — mount", () => {
     render(<ThreeCanvas />);
     await flush();
 
-    expect(mocks.logger.log).toHaveBeenCalledWith(expect.stringContaining("no webgl"), "error");
+    expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining("no webgl"));
     expect(mocks.observe).not.toHaveBeenCalled();
   });
 });
@@ -153,7 +153,7 @@ describe("ThreeCanvas — steady-render heartbeats", () => {
 
     await act(async () => { vi.advanceTimersByTime(1000); });
 
-    expect(mocks.logger.log).toHaveBeenCalledWith(expect.stringContaining("hybrid boom"), "error");
+    expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining("hybrid boom"));
   });
 });
 

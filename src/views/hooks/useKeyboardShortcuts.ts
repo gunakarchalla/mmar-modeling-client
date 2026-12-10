@@ -74,14 +74,14 @@ export function useKeyboardShortcuts(): void {
         if (key === "z" || key === "y") {
           event.preventDefault();
           const step = key === "y" || event.shiftKey ? historyService.redo() : historyService.undo();
-          void step.catch((err) => logger.log(`History step failed: ${describeError(err)}`, "error"));
+          void step.catch((err) => logger.error(`History step failed: ${describeError(err)}`));
           return;
         }
       }
 
       switch (event.key) {
         case "Delete":
-          void deletionHandler.onPressDelete().catch((err) => logger.log(`Error on delete: ${String(err)}`, "error"));
+          void deletionHandler.onPressDelete().catch((err) => logger.error(`Error on delete: ${String(err)}`));
           break;
         case "ArrowLeft":
           nudge("x", -0.1, 10);

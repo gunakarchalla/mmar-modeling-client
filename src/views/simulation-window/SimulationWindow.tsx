@@ -50,7 +50,7 @@ export default function SimulationWindow() {
     refreshTimerRef.current = setTimeout(() => {
       refreshTimerRef.current = null;
       void refresh().catch((err) =>
-        logger.log(`Simulation window refresh failed: ${describeError(err)}`, "error"),
+        logger.error(`Simulation window refresh failed: ${describeError(err)}`),
       );
     }, 100);
   }, [refresh]);
@@ -72,7 +72,7 @@ export default function SimulationWindow() {
         if (payload?.sceneInstanceUuid === activeSceneInstanceUuid) {
           requestRefresh();
         }
-      })().catch((err) => logger.log(describeError(err), "error"));
+      })().catch((err) => logger.error(describeError(err)));
     });
 
     requestRefresh();
@@ -97,7 +97,7 @@ export default function SimulationWindow() {
           prev.map((c) => (c.instance.uuid === ctrl.instance.uuid ? { ...c, value: clamped } : c)),
         );
       })
-      .catch((err) => logger.log(`Joint update failed: ${describeError(err)}`, "error"));
+      .catch((err) => logger.error(`Joint update failed: ${describeError(err)}`));
   }
 
   return (

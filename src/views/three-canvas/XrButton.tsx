@@ -35,7 +35,7 @@ export default function XrButton() {
         // A device without WebXR still surfaces a disabled "XR NOT SUPPORTED" button
         // from three itself; a genuine failure here just means no button — log, do not
         // crash the canvas host.
-        logger.log(`XR button could not be created: ${describeError(err)}`, "error");
+        logger.error(`XR button could not be created: ${describeError(err)}`);
       });
 
     return () => {

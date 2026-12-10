@@ -126,14 +126,32 @@ describe("ExpressionUtility — vizrep helper API over fixture instances", () =>
 });
 
 describe("ExpressionUtility — calls for procedures", () => {
-  it("log writes to the log window, defaulting to an info line", () => {
-    useLogStore.setState({ logArray: [] });
+  it("log writes to the log window only, defaulting to an info line", () => {
+    useLogStore.setState({ logArray: [], snackbar: { open: false, message: "", severity: "info" } });
     expressionUtility.log("Project length: 12 days");
     expressionUtility.log("Unsatisfiable", "error");
 
     const [newest, oldest] = useLogStore.getState().logArray;
     expect(oldest).toMatchObject({ value: "Project length: 12 days", status: "info" });
     expect(newest).toMatchObject({ value: "Unsatisfiable", status: "error" });
+    expect(useLogStore.getState().snackbar.open).toBe(false);
+  });
+
+  it("notify shows the snackbar only, with its severity, defaulting to info", () => {
+    useLogStore.setState({ logArray: [], snackbar: { open: false, message: "", severity: "info" } });
+
+    expressionUtility.notify("Relation deleted: longer than 10", "warning");
+    expect(useLogStore.getState().snackbar).toEqual({ open: true, message: "Relation deleted: longer than 10", severity: "warning" });
+
+    expressionUtility.notify("Saved");
+    expect(useLogStore.getState().snackbar.severity).toBe("info");
+    expect(useLogStore.getState().logArray).toEqual([]);
+  });
+
+  it("notify shows an unknown severity as info", () => {
+    expressionUtility.notify("Hello", "loud");
+
+    expect(useLogStore.getState().snackbar).toMatchObject({ message: "Hello", severity: "info" });
   });
 
   it("loadAllSceneInstances fills the local tree on demand", async () => {

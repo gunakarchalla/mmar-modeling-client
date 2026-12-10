@@ -16,7 +16,7 @@ import { render, cleanup, act } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
   engine: { whenReady: vi.fn(), createXRButton: vi.fn() },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock("@/engine", () => ({ engine: mocks.engine }));
@@ -82,9 +82,8 @@ describe("XrButton", () => {
     render(<XrButton />);
     await flush();
 
-    expect(mocks.logger.log).toHaveBeenCalledWith(
+    expect(mocks.logger.error).toHaveBeenCalledWith(
       expect.stringContaining("XR button could not be created"),
-      "error",
     );
 
     cleanup();

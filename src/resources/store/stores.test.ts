@@ -17,17 +17,18 @@ describe("logStore", () => {
     expect(useLogStore.getState().logArray.map((e) => e.value)).toEqual(["second", "first"]);
   });
 
-  it("opens the snackbar on error", () => {
+  it("writes to the log window only, even for an error", () => {
+    useLogStore.getState().log("hi", "info");
     useLogStore.getState().log("boom", "error");
-    const { snackbar } = useLogStore.getState();
-    expect(snackbar.open).toBe(true);
-    expect(snackbar.message).toBe("boom");
-    expect(snackbar.severity).toBe("error");
+    expect(useLogStore.getState().snackbar.open).toBe(false);
+    expect(useLogStore.getState().logArray.map((e) => e.status)).toEqual(["error", "info"]);
   });
 
-  it("does not open the snackbar for non-error status", () => {
-    useLogStore.getState().log("hi", "info");
-    expect(useLogStore.getState().snackbar.open).toBe(false);
+  it("notify opens the snackbar with its severity, and writes nothing to the log window", () => {
+    useLogStore.getState().notify("saved", "success");
+    const { snackbar, logArray } = useLogStore.getState();
+    expect(snackbar).toEqual({ open: true, message: "saved", severity: "success" });
+    expect(logArray).toEqual([]);
   });
 
   it("bounds the log array under bulk logging (keeps most-recent, newest first)", () => {

@@ -93,7 +93,7 @@ export class PersistencyHandler {
         this.globalObjectInstance.selectedTab = savedTab;
         this.globalObjectInstance.current_class_instance = savedClassInstance;
       }
-    }).catch((error) => this.logger.log(`${channel} failed: ${describeError(error)}`, "error"));
+    }).catch((error) => this.logger.error(`${channel} failed: ${describeError(error)}`));
   }
 
   async checkIfClassinstanceInScene() {
@@ -362,7 +362,7 @@ export class PersistencyHandler {
     //get sceneInstance from TabContext
     const sceneInstance = await this.instanceUtility.getTabContextSceneInstance();
     if (!sceneInstance) {
-      this.logger.log("No active scene instance found to persist.", "error");
+      this.logger.error("No active scene instance found to persist.");
       return;
     }
 
@@ -391,16 +391,15 @@ export class PersistencyHandler {
       // than a blocking window.alert. The full server text goes to the log window.
       if (statusCode === 403) {
         const detail = String(patchError?.message ?? "");
-        this.logger.log(violatesMetamodelRule(detail) ? NOT_ALLOWED_MESSAGE : NOT_AUTHORIZED_MESSAGE, "error");
-        this.logger.log(`SceneInstance save refused: ${detail}`, "close");
+        this.logger.notify(violatesMetamodelRule(detail) ? NOT_ALLOWED_MESSAGE : NOT_AUTHORIZED_MESSAGE, "error");
+        this.logger.log(`SceneInstance save refused: ${detail}`, "error");
         this.snapshotService.restoreSceneInstanceToCurrentTab();
         await this.importInstances();
         return;
       }
 
-      this.logger.log(
+      this.logger.error(
         `SceneInstance save failed: ${patchError?.message || JSON.stringify(patchError)}`,
-        "error",
       );
     }
   }
@@ -416,7 +415,7 @@ export class PersistencyHandler {
     await instanceCreationHandler
       .createMissingSceneAttributeInstances(modelToLoad)
       .catch((error) =>
-        this.logger.log(`Scene attribute instantiation failed: ${describeError(error)}`, "error"),
+        this.logger.error(`Scene attribute instantiation failed: ${describeError(error)}`),
       );
   }
 

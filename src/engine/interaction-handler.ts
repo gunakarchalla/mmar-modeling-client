@@ -601,7 +601,7 @@ import { runExclusive } from "@/resources/services/draw-lock";
       const inCreation = sceneInstance.relationclasses_instances.find((element) => element.uuid == this.globalStateObject.activeStateLine!.uuid)!;
       const linePoints = inCreation.line_points as { UUID: string }[];
       if (linePoints.length <= 2 && linePoints[0]?.UUID == this.intersect.object.uuid) {
-        this.logger.log("A relation cannot end on the object it starts on. Click empty space first to add a bendpoint.", "error");
+        this.logger.error("A relation cannot end on the object it starts on. Click empty space first to add a bendpoint.");
         return;
       }
 

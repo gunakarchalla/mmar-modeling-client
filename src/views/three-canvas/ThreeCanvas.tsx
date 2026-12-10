@@ -48,7 +48,7 @@ export default function ThreeCanvas() {
       .catch((err: unknown) => {
         // A failing init (e.g. no WebGL context) must surface as a log line, not as an
         // unhandled rejection that takes the canvas host down.
-        logger.log(`3D canvas could not start: ${describeError(err)}`, "error");
+        logger.error(`3D canvas could not start: ${describeError(err)}`);
         return undefined;
       });
 
@@ -69,7 +69,7 @@ export default function ThreeCanvas() {
       if (globalObject.tabContext.length > 0) {
         void hybridAlgorithmsService
           .updateHybridAlgorithmAttributes()
-          .catch((err) => logger.log(`Hybrid algorithm refresh failed: ${describeError(err)}`, "error"));
+          .catch((err) => logger.error(`Hybrid algorithm refresh failed: ${describeError(err)}`));
       }
     }, 1000);
 

@@ -17,13 +17,13 @@ import { logger } from "./logger";
 export const NOT_ALLOWED_MESSAGE = "This action is not allowed due to some restrictions in the metamodel!";
 
 /**
- * Report a refused action: an "error" entry, which the log store raises as the
- * snackbar, and a "close" entry for the log window — which carries `detail` when there
- * is one, so the panel says WHICH value was refused while the snackbar stays short.
+ * Report a refused action: the short message in the error snackbar, and an "error" line
+ * in the log window that carries `detail` when there is one, so the panel says WHICH
+ * value was refused while the snackbar stays short.
  */
 export function reportMetamodelViolation(detail?: string): void {
-  logger.log(NOT_ALLOWED_MESSAGE, "error");
-  logger.log(detail ? `${NOT_ALLOWED_MESSAGE} ${detail}` : NOT_ALLOWED_MESSAGE, "close");
+  logger.notify(NOT_ALLOWED_MESSAGE, "error");
+  logger.log(detail ? `${NOT_ALLOWED_MESSAGE} ${detail}` : NOT_ALLOWED_MESSAGE, "error");
 }
 
 /**

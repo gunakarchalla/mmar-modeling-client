@@ -162,7 +162,7 @@ import { useSelectionStore } from "@/resources/store/selectionStore";
           this.logger.log(`ClassInstance with uuid ${classInstance.uuid} deleted from DB`, "info");
         }
       } catch (error) {
-        this.logger.log(`Error deleting ClassInstance with uuid ${classInstance.uuid}: ${error}`, "error");
+        this.logger.error(`Error deleting ClassInstance with uuid ${classInstance.uuid}: ${error}`);
       }
     }
     this.globalObjectInstance.doSceneInstancePatch = true;
@@ -255,7 +255,7 @@ import { useSelectionStore } from "@/resources/store/selectionStore";
         await removeReferencesTo(await this.fetchHelper.relationClassesInstancesAllDELETE2(relationclassInstance.uuid));
         this.logger.log(`RelationclassInstance with uuid ${relationclassInstance.uuid} deleted from DB`, "info");
       } catch (error) {
-        this.logger.log(`Error deleting RelationclassInstance with uuid ${relationclassInstance.uuid}: ${error}`, "error");
+        this.logger.error(`Error deleting RelationclassInstance with uuid ${relationclassInstance.uuid}: ${error}`);
       }
     }
     // !!! the api deletion strategy is not bullet proof. Thus, we patch the local sceneInstance again

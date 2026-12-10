@@ -13,7 +13,7 @@ import { render, screen, cleanup, act } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
   globalObject: { selectedTab: 0, autoSave: true, doSceneInstancePatch: false, doSceneInstancePatchLocal: false } as any,
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
   persistencyHandler: { persistSceneInstanceToDB: vi.fn(async () => undefined) },
   // Annotate the param: `vi.fn(() => ...)` infers a 0-arg signature, so the later
   // mockImplementation((i: number) => ...) fails typecheck (P8's test-typing trap —

@@ -56,7 +56,7 @@ export default function CopySceneDialog() {
     setName(source ? `${source.name} - Copy` : "");
     setDescription("");
     if (!source) {
-      logger.log("Copy dialog opened without a SceneInstance — nothing to duplicate", "error");
+      logger.error("Copy dialog opened without a SceneInstance — nothing to duplicate");
     }
   }, [open]);
 
@@ -121,7 +121,7 @@ export default function CopySceneDialog() {
       <DialogActions>
         <Button
           onClick={() =>
-            void createNewScene().catch((err) => logger.log(describeError(err), "error"))
+            void createNewScene().catch((err) => logger.error(describeError(err)))
           }
           disabled={!name.trim()}
         >

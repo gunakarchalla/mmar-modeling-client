@@ -29,11 +29,22 @@ export interface SnackbarState {
   severity: SnackbarSeverity;
 }
 
+/**
+ * Two separate outlets: the log window (`log`), a record the user can scroll back
+ * through, and the snackbar (`notify`), a message the user sees for a few seconds.
+ * Neither feeds the other; a caller that wants both calls both (`logger.error` does).
+ */
 interface LogState {
   logArray: LogEntry[];
   snackbar: SnackbarState;
-  /** Prepend an entry; a status of "error" also raises the snackbar. */
+  /**
+   * Prepend an entry to the log window. `status` is the Material icon name the window
+   * shows beside it: "info", "done", "close", "error", "warning", … An "error" entry also
+   * goes to the browser console.
+   */
   log: (value: string, status: string) => void;
+  /** Open the snackbar. There is one: a new message replaces the one showing. */
+  notify: (message: string, severity: SnackbarSeverity) => void;
   closeSnackbar: () => void;
   /**
    * Drop every entry and dismiss the snackbar (logout). The panel shows scene names and
@@ -50,14 +61,13 @@ export const useLogStore = create<LogState>((set) => ({
   snackbar: { open: false, message: "", severity: "info" },
 
   log: (value, status) => {
-    if (status === "error") {
-      console.error(value);
-      set({ snackbar: { open: true, message: value, severity: "error" } });
-    }
+    if (status === "error") console.error(value);
     // Newest first. Slicing before spreading keeps the copy — and the LogWindow render
     // behind it — bounded to MAX_LOG_ENTRIES instead of growing with every call.
     set((s) => ({ logArray: [{ id: nextLogEntryId++, value, status }, ...s.logArray.slice(0, MAX_LOG_ENTRIES - 1)] }));
   },
+
+  notify: (message, severity) => set({ snackbar: { open: true, message, severity } }),
 
   closeSnackbar: () => set((s) => ({ snackbar: { ...s.snackbar, open: false } })),
 

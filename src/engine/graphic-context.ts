@@ -423,7 +423,7 @@ export class GraphicContext {
   async getVariableValue(name: string) {
     const variable = this.custom_variables[name];
     if (!variable) {
-      this.logger.log(`vizRep reads variable '${name}', which it never set`, "error");
+      this.logger.error(`vizRep reads variable '${name}', which it never set`);
       return undefined;
     }
     return variable.value;
@@ -432,7 +432,7 @@ export class GraphicContext {
   async getVariableInstance_adaptable(name: string) {
     const variable = this.custom_variables[name];
     if (!variable) {
-      this.logger.log(`vizRep reads variable '${name}', which it never set`, "error");
+      this.logger.error(`vizRep reads variable '${name}', which it never set`);
       return undefined;
     }
     return variable.instance_adaptable;
@@ -643,7 +643,7 @@ export class GraphicContext {
       if (style.doubleSided !== false) material.side = THREE.DoubleSide;
       mesh = new THREE.Mesh(shape as THREE.BufferGeometry, material);
     } else {
-      this.logger.log("vizRep: graphic_mesh needs a three.js geometry or mesh (e.g. new gc.THREE.CircleGeometry(1, 32)); nothing drawn", "error");
+      this.logger.error("vizRep: graphic_mesh needs a three.js geometry or mesh (e.g. new gc.THREE.CircleGeometry(1, 32)); nothing drawn");
       return new THREE.Mesh();
     }
 
@@ -688,7 +688,7 @@ export class GraphicContext {
   async graphic_ring(innerRadius: number, outerRadius: number, style?: GraphicStyle, x_rel?: number, y_rel?: number, z_rel?: number): Promise<THREE.Mesh> {
     if (!this.sizesAreValid("graphic_ring", { outerRadius })) return new THREE.Mesh();
     if (!(innerRadius >= 0 && innerRadius < outerRadius)) {
-      this.logger.log("vizRep: graphic_ring needs 0 <= innerRadius < outerRadius; nothing drawn", "error");
+      this.logger.error("vizRep: graphic_ring needs 0 <= innerRadius < outerRadius; nothing drawn");
       return new THREE.Mesh();
     }
     return this.graphic_mesh(new THREE.RingGeometry(innerRadius, outerRadius, 64), style, x_rel, y_rel, z_rel);
@@ -722,7 +722,7 @@ export class GraphicContext {
   async graphic_shape(points: PointLike[], style?: GraphicStyle, x_rel?: number, y_rel?: number, z_rel?: number): Promise<THREE.Mesh> {
     const corners = Array.isArray(points) ? points.map(toVector3) : [];
     if (corners.length < 3 || corners.some((corner) => !corner)) {
-      this.logger.log("vizRep: graphic_shape needs at least three points, as [x, y] pairs; nothing drawn", "error");
+      this.logger.error("vizRep: graphic_shape needs at least three points, as [x, y] pairs; nothing drawn");
       return new THREE.Mesh();
     }
     const { depth, outline } = this.shapeOptions("graphic_shape", style);
@@ -742,7 +742,7 @@ export class GraphicContext {
   async graphic_polyline(points: PointLike[], width: number, style?: GraphicStyle, x_rel?: number, y_rel?: number, z_rel?: number): Promise<THREE.Mesh> {
     const vertices = Array.isArray(points) ? points.map(toVector3) : [];
     if (vertices.length < 2 || vertices.some((vertex) => !vertex)) {
-      this.logger.log("vizRep: graphic_polyline needs at least two points, as [x, y] pairs; nothing drawn", "error");
+      this.logger.error("vizRep: graphic_polyline needs at least two points, as [x, y] pairs; nothing drawn");
       return new THREE.Mesh();
     }
     if (!this.sizesAreValid("graphic_polyline", { width })) return new THREE.Mesh();
@@ -773,13 +773,13 @@ export class GraphicContext {
     const checkedDash = (value: unknown, what: string): [number, number] | undefined => {
       if (value === undefined) return undefined;
       if (Array.isArray(value) && value.length === 2 && value.every((part) => typeof part === "number" && part > 0)) return [value[0], value[1]];
-      this.logger.log(`vizRep: ${method} ${what} needs [dash length, gap length], both positive; drawn solid`, "error");
+      this.logger.error(`vizRep: ${method} ${what} needs [dash length, gap length], both positive; drawn solid`);
       return undefined;
     };
     let depth: number | undefined;
     if (settings.depth !== undefined) {
       if (typeof settings.depth === "number" && settings.depth > 0) depth = settings.depth;
-      else this.logger.log(`vizRep: ${method} needs a positive depth (got ${String(settings.depth)}); drawn flat`, "error");
+      else this.logger.error(`vizRep: ${method} needs a positive depth (got ${String(settings.depth)}); drawn flat`);
     }
     const outline = outlineOf(style);
     const outlineDash = typeof settings.outline === "object" && settings.outline ? settings.outline.dash : undefined;
@@ -794,7 +794,7 @@ export class GraphicContext {
   private sizesAreValid(method: string, sizes: Record<string, number>): boolean {
     for (const [name, value] of Object.entries(sizes)) {
       if (typeof value !== "number" || !(value > 0)) {
-        this.logger.log(`vizRep: ${method} needs a positive ${name} (got ${String(value)}); nothing drawn`, "error");
+        this.logger.error(`vizRep: ${method} needs a positive ${name} (got ${String(value)}); nothing drawn`);
         return false;
       }
     }
@@ -1027,7 +1027,7 @@ export class GraphicContext {
     );
     const merged = mergeGeometries(compatibleGeometries(geometries), true);
     if (!merged) {
-      this.logger.log("vizRep: its objects could not be merged into one mesh, so it is drawn empty", "error");
+      this.logger.error("vizRep: its objects could not be merged into one mesh, so it is drawn empty");
       return mergedMesh;
     }
     mergedMesh.geometry = merged;

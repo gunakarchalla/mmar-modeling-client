@@ -135,7 +135,7 @@ export default function SaveAsDialog() {
         <Button onClick={cancel}>Cancel</Button>
         <Button
           onClick={() =>
-            void saveToText().catch((err) => logger.log(describeError(err), "error"))
+            void saveToText().catch((err) => logger.error(describeError(err)))
           }
           disabled={!sceneInstance}
         >
@@ -143,7 +143,7 @@ export default function SaveAsDialog() {
         </Button>
         <Button
           onClick={() =>
-            void saveToDatabase().catch((err) => logger.log(describeError(err), "error"))
+            void saveToDatabase().catch((err) => logger.error(describeError(err)))
           }
           disabled={!sceneInstance}
         >

@@ -43,7 +43,7 @@ const mocks = vi.hoisted(() => ({
     getPortInstance: vi.fn(async (_uuid: string): Promise<unknown> => undefined),
     getTabContextSceneInstance: vi.fn(async () => ({ relationclasses_instances: [] })),
   },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/engine/global-state-object", () => ({ globalStateObject: mocks.globalStateObject }));
 vi.mock("@/engine/global-selected-object", () => ({ globalSelectedObject: mocks.globalSelectedObject }));

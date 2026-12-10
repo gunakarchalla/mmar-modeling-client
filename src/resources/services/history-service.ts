@@ -85,7 +85,7 @@ export class HistoryService {
     eventBus.subscribe("historyRecord", (payload) => {
       if (payload?.afterTransformSync) {
         void this.recordAfterTransformSync(payload.label, payload).catch((error) =>
-          logger.log(`History record failed: ${describeError(error)}`, "error"),
+          logger.error(`History record failed: ${describeError(error)}`),
         );
         return;
       }
@@ -253,7 +253,7 @@ export class HistoryService {
       this.markDirty();
       logger.log(`${delta < 0 ? "Undo" : "Redo"}${step.label ? `: ${step.label}` : ""}`, "info");
     } catch (error) {
-      logger.log(`${delta < 0 ? "Undo" : "Redo"} failed: ${describeError(error)}`, "error");
+      logger.error(`${delta < 0 ? "Undo" : "Redo"} failed: ${describeError(error)}`);
     } finally {
       this.applying = false;
       // Whatever the step did, it happened while `applying` suppressed recording; the

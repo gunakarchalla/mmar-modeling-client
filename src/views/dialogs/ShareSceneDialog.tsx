@@ -132,7 +132,7 @@ export default function ShareSceneDialog() {
     const target = payload?.sceneInstance ?? null;
     setSceneInstance(target);
     if (!target) {
-      logger.log("Share dialog opened without a SceneInstance — nothing to share", "error");
+      logger.error("Share dialog opened without a SceneInstance — nothing to share");
       return;
     }
     void loadAccessList(target.uuid);

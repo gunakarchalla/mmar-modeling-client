@@ -43,7 +43,7 @@ const mocks = vi.hoisted(() => ({
   instanceUtility: {
     getTabContextSceneInstance: vi.fn(async (): Promise<SceneInstance | undefined> => undefined),
   },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/engine/hybrid-algorithms/objectspace-algorithms", () => ({
   objectspaceAlgorithms: mocks.objectspaceAlgorithms,
@@ -288,7 +288,8 @@ describe("hybrid-algorithms-service routing", () => {
       await hybridAlgorithmsService.checkHybridAlgorithms(makeAttributeInstance("cell"));
 
       expect(mocks.urdfPoseService.tryUpdateRobotFromJointOriginEdit).not.toHaveBeenCalled();
-      expect(mocks.logger.log).not.toHaveBeenCalledWith(expect.anything(), "error");
+      expect(mocks.logger.error).not.toHaveBeenCalled();
+      expect(mocks.logger.notify).not.toHaveBeenCalled();
     });
 
     it("logs, but does not throw, when the pose update fails", async () => {
@@ -305,7 +306,7 @@ describe("hybrid-algorithms-service routing", () => {
         ),
       ).resolves.toBeUndefined();
 
-      expect(mocks.logger.log).toHaveBeenCalledWith(expect.stringContaining("boom"), "error");
+      expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining("boom"));
     });
   });
 });

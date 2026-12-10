@@ -28,7 +28,7 @@ const mocks = vi.hoisted(() => ({
     getAssignedProcedures: vi.fn(async (): Promise<{ name: string }[]> => []),
     execute: vi.fn(async (_independent: string, _dependent: string) => undefined),
   },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
   markActiveSceneDirty: vi.fn(),
 }));
 vi.mock("@/resources/services/procedure-utility", () => ({ procedureUtility: mocks.procedureUtility }));
@@ -198,7 +198,7 @@ describe("AlgorithmDialog", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "run" })[0]);
 
     await waitFor(() =>
-      expect(mocks.logger.log).toHaveBeenCalledWith(expect.stringContaining("bad algorithm"), "error"),
+      expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining("bad algorithm")),
     );
   });
 
@@ -208,7 +208,7 @@ describe("AlgorithmDialog", () => {
     act(() => useUiStore.getState().openDialog("algorithm"));
 
     await waitFor(() =>
-      expect(mocks.logger.log).toHaveBeenCalledWith(expect.stringContaining("server down"), "error"),
+      expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining("server down")),
     );
   });
 

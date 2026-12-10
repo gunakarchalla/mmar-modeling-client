@@ -172,7 +172,7 @@ export default function SceneGroup() {
       if (isSceneTypeLoaded(uuid)) return;
       setLoadingTypes((prev) => new Set(prev).add(uuid));
       void loadSceneInstancesForType(uuid)
-        .catch((err) => logger.log(`Loading scene instances failed: ${err}`, "error"))
+        .catch((err) => logger.error(`Loading scene instances failed: ${err}`))
         .finally(() => {
           if (!mountedRef.current) return;
           syncTreeFromGlobal();
@@ -264,7 +264,7 @@ export default function SceneGroup() {
   // 'initSceneGroup' channel to get one; it now removes the node it deleted.
   useEffect(() => {
     mountedRef.current = true;
-    void initTree().catch((err) => logger.log(`SceneGroup init failed: ${err}`, "error"));
+    void initTree().catch((err) => logger.error(`SceneGroup init failed: ${err}`));
 
     const subUpdate = eventBus.subscribe("updateSceneGroup", () => updateTree());
 
@@ -278,7 +278,7 @@ export default function SceneGroup() {
       logger.log(`Reloading scene after reconnect for tab ${payload.tabIndex}`, "info");
       void persistencyHandler
         .loadPersistedModel(tabCtx.sceneInstance)
-        .catch((err) => logger.log(`Scene reload after reconnect failed: ${err}`, "error"));
+        .catch((err) => logger.error(`Scene reload after reconnect failed: ${err}`));
     });
 
     // Access revoked while connected: show a modal and close the tab.
@@ -290,7 +290,7 @@ export default function SceneGroup() {
       // removal: it also drops the presence renderers, detaches the shared session and
       // keeps tabsStore in lockstep with the engine.
       void closeTab(payload.tabIndex).catch((err) =>
-        logger.log(`Closing revoked tab failed: ${err}`, "error"),
+        logger.error(`Closing revoked tab failed: ${err}`),
       );
     });
 
@@ -306,7 +306,7 @@ export default function SceneGroup() {
       const tabCtx = globalObject.tabContext[tabIndex];
       if (!tabCtx?.sceneInstance || tabCtx.isShared) return;
       void maybeAttachSharedSession(tabCtx.sceneInstance, tabCtx, tabIndex).catch((err) =>
-        logger.log(`Attaching shared session after grant failed: ${err}`, "error"),
+        logger.error(`Attaching shared session after grant failed: ${err}`),
       );
     });
 
@@ -464,7 +464,7 @@ export default function SceneGroup() {
     setRenaming(null);
     void renameSceneInstance(sceneInstance, value)
       .then(syncTreeFromGlobal)
-      .catch((err) => logger.log(describeError(err), "error"));
+      .catch((err) => logger.error(describeError(err)));
   }
 
   const helperFor = (uuid: string, isType: boolean) =>

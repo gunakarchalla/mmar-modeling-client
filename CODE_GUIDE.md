@@ -300,7 +300,7 @@ holds both data and the functions that change it.
 | Store | Written by | Holds | Read by (e.g.) |
 |---|---|---|---|
 | [authStore](src/resources/store/authStore.ts) | itself: `login` / `logout` / `restore` | `currentUser`, decoded from the JWT | AppLayout, Toolbar |
-| [logStore](src/resources/store/logStore.ts) | `logger.log()` | log entries (newest first, capped at 500) + the snackbar | LogWindow, AppSnackbar |
+| [logStore](src/resources/store/logStore.ts) | `logger.log()`, `logger.notify()`, `logger.error()` | log entries (newest first, capped at 500), and the snackbar: two separate outlets | LogWindow, AppSnackbar |
 | [uiStore](src/resources/store/uiStore.ts) | views | which dialog is open and its payload; `loading`; a mirror of `globalObject.autoSave` | every dialog, LoadingWindow, AutoSave |
 | [tabsStore](src/resources/store/tabsStore.ts) | instance-utility (open), tabActions (select / rename / close), TabBar (reorder), session-reset | `tabs[]` (name, uuid, isShared) + `selectedTab`, both in open order; `displayOrder` (uuids as the bar shows them) | TabBar, palettes, ModelTree, UserLegend |
 | [stateStore](src/resources/store/stateStore.ts) | `globalStateObject.setState` | the active interaction mode's name | StateWindow, RightNav, UserInfoDialog |
@@ -336,7 +336,7 @@ so a React effect can clean up. Channel names and payload types are declared onc
 
 - **Never subscribe with an `async` callback.** `publish()` calls each listener
   synchronously and throws away what it returns, so a rejection would vanish as an
-  unhandled rejection. Write `() => void doThing().catch((err) => logger.log(…, "error"))`.
+  unhandled rejection. Write `() => void doThing().catch((err) => logger.error(…))`.
 - Dialogs are **not** opened over the bus; `uiStore` owns dialog state.
 - The bus is also how engine modules talk "upwards" without importing modules that
   import them. `historyRecord` exists for exactly that reason ([Undo/redo](#undoredo)).
@@ -576,8 +576,9 @@ may only read (offline included). Like the setters it checks nothing else: when 
 delete is the caller's decision. The selection, and a relation the user is drawing, are
 left alone unless they belong to what is deleted ([Selection](#selection-three-things-that-sound-alike)).
 
-A procedure's only reach into the app is that API, so three calls exist just for it:
-`log` writes to the log window, `loadAllSceneInstances` fills the lazy scene tree so a
+A procedure's only reach into the app is that API, so these calls exist for it:
+`log` writes to the log window and `notify` shows the snackbar, each only that (stored
+code that wants both calls both), `loadAllSceneInstances` fills the lazy scene tree so a
 reference into another scene can be followed, and `getInstanceByUUID` reads an instance that
 no relation leads to. AlgorithmDialog marks the scene dirty after a run, because a procedure
 writes straight onto the gds objects, which flags nothing.
@@ -699,7 +700,7 @@ example).
   (`new ClassInstance(…)`) in y-mapping.
 - `geometry` is typed `Function` in gds but holds a **string** at runtime. Read it with
   `.toString()` and cast when writing. Don't "fix" gds; the server shares it.
-- **Errors:** most backend-service methods log the failure (which raises the snackbar)
+- **Errors:** most backend-service methods report the failure with `logger.error`
   and resolve to `undefined` or `[]`. The exceptions throw an `ApiError` carrying the
   status, because their callers branch on it: the scene PATCH (403) and the three
   share-dialog endpoints (404 / 409).
@@ -1185,13 +1186,21 @@ is in a plain module, [simulationModel.ts](src/views/simulation-window/simulatio
 
 ### [LogWindow.tsx](src/views/log-window/LogWindow.tsx) and the snackbar
 
-Everything outside React logs through
-[`logger.log(value, status)`](src/resources/services/logger.ts), which prepends to
-`logStore`. The **status is a Material Icons ligature name**: LogWindow renders it with
-`<Icon>{entry.status}</Icon>`. The conventions are `"info"`, `"done"`, `"close"` (used
-for detail lines) and `"error"`. Only `"error"` also raises the
-[snackbar](src/views/common/AppSnackbar.tsx), so reserve it for things the user must
-see.
+`logStore` has two separate outlets, and neither feeds the other. Everything outside
+React reaches them through [`logger`](src/resources/services/logger.ts):
+
+- `logger.log(value, status)` prepends a line to the log window, nothing else. The
+  **status is a Material Icons ligature name**: LogWindow renders it with
+  `<Icon>{entry.status}</Icon>`. The conventions are `"info"`, `"done"`, `"close"` (used
+  for detail lines) and `"error"`.
+- `logger.notify(message, severity)` opens the
+  [snackbar](src/views/common/AppSnackbar.tsx), nothing else. The severity is MUI's:
+  `"error"`, `"warning"`, `"info"` or `"success"`. There is one snackbar, so a new
+  message replaces the one showing.
+- `logger.error(message)` is both, for a failure the user must see: an `"error"` line
+  and the error snackbar. Reserve it for that.
+
+Stored code gets the same two outlets as `expression.log` and `expression.notify`.
 
 ### The dialogs
 

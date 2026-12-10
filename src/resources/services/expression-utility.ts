@@ -8,10 +8,18 @@ import { logger } from "./logger";
 import { referenceTarget } from "@/resources/util/scene-walk";
 import { applyScale, portUuidsOf } from "@/resources/util/object-scale";
 import { getTransformState as transformStateOf, type TransformState } from "@/engine/transform-state";
+import type { SnackbarSeverity } from "@/resources/store/logStore";
 import * as THREE from "three";
 
 /** How long a redraw request waits on an in-flight update before going ahead anyway. */
 const CLAIM_VIZREP_TIMEOUT_MS = 2000;
+
+const SNACKBAR_SEVERITIES: readonly string[] = ["error", "warning", "info", "success"] satisfies SnackbarSeverity[];
+
+/** Stored code passes plain strings; only the snackbar's own severities get through. */
+function isSnackbarSeverity(severity: string): severity is SnackbarSeverity {
+  return SNACKBAR_SEVERITIES.includes(severity);
+}
 
 /**
  * The `gc.expression.*` API that stored vizRep and mechanism code strings call.
@@ -27,6 +35,7 @@ const CLAIM_VIZREP_TIMEOUT_MS = 2000;
  * (`setRotationInDegreesByInstanceUUID` takes angles instead of a quaternion), and
  * `getTransformState` tells whether someone is transforming one right now.
  * `deleteInstanceByUUID` deletes a class or relation instance as the Delete key does.
+ * `log` writes to the log window and `notify` shows the snackbar, each only that.
  */
 export class ExpressionUtility {
   private globalObjectInstance = globalObject;
@@ -586,11 +595,22 @@ export class ExpressionUtility {
   }
 
   /**
-   * A line in the log window, for a procedure to report its result: stored code has no
-   * other way to reach it. `status` is a log status, and "error" also raises the snackbar.
+   * A line in the log window, and nothing else: `notify` is the snackbar. `status` is the
+   * Material icon name the window shows beside the line: "info", "done", "close",
+   * "error", "warning", …
    */
   log(message: string, status: string = "info"): void {
     logger.log(message, status);
+  }
+
+  /**
+   * The snackbar, and nothing else: `log` is the log window. It shows `message` as text
+   * for a few seconds. There is one snackbar, shared with the app's own messages, so a
+   * new message replaces the one showing. `severity` is "error", "warning", "info" or
+   * "success"; anything else shows as "info".
+   */
+  notify(message: string, severity: string = "info"): void {
+    logger.notify(String(message), isSnackbarSeverity(severity) ? severity : "info");
   }
 
   /**

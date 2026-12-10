@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => {
       camera: cam2d,
     },
     globalStateObject: { setState: vi.fn() },
-    logger: { log: vi.fn() },
+    logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
   };
 });
 

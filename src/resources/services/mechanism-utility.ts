@@ -87,7 +87,7 @@ export class MechanismUtility {
     if (this.failedCode.get(attributeInstance.uuid) === code) return;
     this.failedCode.set(attributeInstance.uuid, code);
     const owner = contextInstance.name ? ` of ${contextInstance.name}` : "";
-    logger.log(`Mechanism ${attributeInstance.name ?? attributeInstance.uuid_attribute}${owner} (${contextInstance.uuid}) failed: ${describeError(error)}`, "error");
+    logger.error(`Mechanism ${attributeInstance.name ?? attributeInstance.uuid_attribute}${owner} (${contextInstance.uuid}) failed: ${describeError(error)}`);
   }
 
   /**

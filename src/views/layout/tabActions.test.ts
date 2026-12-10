@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   globalRelationclassObject: { initRelationClasses: vi.fn() },
   sceneInitiator: { initTransformControls: vi.fn() },
   eventBus: { publish: vi.fn() },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
   // P10: closeTab now detaches the tab's shared session. Mocking the service also
   // keeps the real @/engine/global-definition (which it imports directly, bypassing
   // the mocked barrel) from constructing a WebGLRenderer under vitest.

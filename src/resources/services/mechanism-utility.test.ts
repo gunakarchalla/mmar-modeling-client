@@ -26,7 +26,7 @@ const utils = vi.hoisted(() => ({
     parseMetaFunction: vi.fn(async (code: string) => new Function(`"use strict";return (${code})`)()),
   },
   expressionUtility: {},
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
 }));
 vi.mock("./instance-utility", () => ({ instanceUtility: utils.instanceUtility }));
 vi.mock("./meta-utility", () => ({ metaUtility: utils.metaUtility }));
@@ -67,13 +67,13 @@ describe("MechanismUtility", () => {
     await expect(mechanismUtility.executeAllMechanisms()).resolves.toBeUndefined();
 
     expect(owner.ran).toBe(true);
-    expect(utils.logger.log).toHaveBeenCalledWith(expect.stringContaining("Mechanism onUpdate of Owner"), "error");
+    expect(utils.logger.error).toHaveBeenCalledWith(expect.stringContaining("Mechanism onUpdate of Owner"));
   });
 
   it("reports a broken mechanism once, and again only when its code changes", async () => {
     const broken = mechanism("broken-twice", BROKEN);
     utils.instanceUtility.getAllAttributeInstancesFromObjectInstanceRecursively.mockResolvedValue([broken]);
-    const errors = () => utils.logger.log.mock.calls.filter(([, status]) => status === "error").length;
+    const errors = () => utils.logger.error.mock.calls.length;
 
     await mechanismUtility.executeAllMechanisms();
     await mechanismUtility.executeAllMechanisms();

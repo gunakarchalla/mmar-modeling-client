@@ -48,7 +48,7 @@ const mocks = vi.hoisted(() => ({
     createRoleInstance: vi.fn(async () => ({ uuid: "role-uuid" })),
   },
   consistencyChecker: { checkEndPoint: vi.fn(() => true) },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/engine/global-state-object", () => ({ globalStateObject: mocks.globalStateObject }));
 vi.mock("@/engine/global-relationclass-object", () => ({ globalRelationclassObject: mocks.globalRelationclassObject }));
@@ -108,7 +108,7 @@ describe("interaction-handler: the click that closes a relation", () => {
 
     await interactionHandler.onDrawingModeRelationclass();
 
-    expect(mocks.logger.log).toHaveBeenCalledWith(expect.stringContaining("cannot end on the object it starts on"), "error");
+    expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining("cannot end on the object it starts on"));
     expect(relation.role_instance_to).toBeUndefined();
     expect(mocks.instanceCreationHandler.addLastLinePoint).not.toHaveBeenCalled();
     expect(mocks.globalStateObject.activeStateLine).toEqual({ uuid: RELATION });

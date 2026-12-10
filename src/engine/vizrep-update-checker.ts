@@ -71,22 +71,22 @@ export class VizrepUpdateChecker {
     //event listener for the vizrep update
     //it is not ideal since we loose the synchronization between the event and the function call
     this.eventAggregator.subscribe("checkForVizRepUpdate", () => {
-      void this.checkForVisualizationUpdate().catch((err) => logger.log("vizrep update failed: " + describeError(err), "error"));
+      void this.checkForVisualizationUpdate().catch((err) => logger.error("vizrep update failed: " + describeError(err)));
     });
 
     //event listener for the vizrep update for specific attribute instances
     this.eventAggregator.subscribe("checkForVizRepUpdateByAttributeInstance", (payload) => {
-      void this.checkForVizRepUpdate(payload as AttributeInstance).catch((err) => logger.log("vizrep update failed: " + describeError(err), "error"));
+      void this.checkForVizRepUpdate(payload as AttributeInstance).catch((err) => logger.error("vizrep update failed: " + describeError(err)));
     });
 
     // a relation was added or removed: the instances it connects may draw from it
     this.eventAggregator.subscribe("checkForVizRepUpdateByRelationInstance", (payload) => {
-      void this.checkForVizRepUpdateOfRelationEnds(payload).catch((err) => logger.log("vizrep update failed: " + describeError(err), "error"));
+      void this.checkForVizRepUpdateOfRelationEnds(payload).catch((err) => logger.error("vizrep update failed: " + describeError(err)));
     });
 
     // a tab was shown: catch up on what changed while it was in the background
     this.eventAggregator.subscribe("checkForVizRepUpdateOfActiveTab", () => {
-      void this.checkForVizRepUpdateOfHeldBack().catch((err) => logger.log("vizrep update failed: " + describeError(err), "error"));
+      void this.checkForVizRepUpdateOfHeldBack().catch((err) => logger.error("vizrep update failed: " + describeError(err)));
     });
 
     // signed out: what is known belongs to the previous user's scenes
@@ -161,7 +161,7 @@ export class VizrepUpdateChecker {
    * from inside it deadlocks — and logged if it fails, as nothing else would see it.
    */
   private handOverRedraw(instanceUuid: UUID) {
-    void this.checkForVizRepUpdateByInstance(instanceUuid).catch((err) => logger.log("vizrep update failed: " + describeError(err), "error"));
+    void this.checkForVizRepUpdateByInstance(instanceUuid).catch((err) => logger.error("vizrep update failed: " + describeError(err)));
   }
 
   /** Run the redraws held back for the scene of the active tab. */

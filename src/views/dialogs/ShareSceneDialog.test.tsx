@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
     sceneAccessDELETE: vi.fn(async (): Promise<void> => undefined),
     userByUsernameGET: vi.fn(async (): Promise<unknown> => ({})),
   },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock("@/engine", () => ({ globalObject: mocks.globalObject }));

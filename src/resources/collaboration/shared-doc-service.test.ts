@@ -104,7 +104,7 @@ const mocks = vi.hoisted(() => {
       sceneInstancesGET: vi.fn(async (): Promise<SceneInstance | undefined> => undefined),
       sceneAccessMeGET: vi.fn(async (): Promise<{ level: "read" | "edit" | "delete" | null }> => ({ level: null })),
     },
-    logger: { log: vi.fn() },
+    logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
     clearToken: vi.fn(),
   };
 });

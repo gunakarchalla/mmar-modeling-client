@@ -61,7 +61,7 @@ const mocks = vi.hoisted(() => {
     instanceUtility: {
       getAttributeInstanceFromClassInstance: vi.fn(async (): Promise<unknown> => undefined),
     },
-    logger: { log: vi.fn() },
+    logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
   };
 });
 vi.mock("@/engine/instance-creation-handler", () => ({ instanceCreationHandler: mocks.instanceCreationHandler }));
@@ -298,7 +298,7 @@ describe("roboticsystem-algorithms", () => {
       await expect(
         algorithms.processZipUrdf(algorithms.createZipIndex(makeZipEntries({ "a.urdf": FIXTURE_URDF }))),
       ).resolves.toBeUndefined();
-      expect(mocks.logger.log).toHaveBeenCalledWith("No scene type in current tab context", "error");
+      expect(mocks.logger.error).toHaveBeenCalledWith("No scene type in current tab context");
     });
   });
   describe("table attributes", () => {

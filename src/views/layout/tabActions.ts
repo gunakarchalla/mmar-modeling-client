@@ -146,7 +146,7 @@ export async function renameSceneInstance(
     if (Number((error as { status?: number }).status) === 403 && typeof window !== "undefined") {
       window.alert("You don't have enough authorization to rename this scene instance.");
     }
-    logger.log(`SceneInstance rename failed: ${describeError(error)}`, "error");
+    logger.error(`SceneInstance rename failed: ${describeError(error)}`);
   }
 }
 

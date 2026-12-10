@@ -488,7 +488,7 @@ export class SharedDocService {
         if (wasDisconnected) {
           wasDisconnected = false;
           // Reconnected after a drop: re-fetch authoritative state.
-          void this.onReconnect(tabIndex, session).catch((err) => logger.log(`Reconnect refresh failed: ${err}`, "error"));
+          void this.onReconnect(tabIndex, session).catch((err) => logger.error(`Reconnect refresh failed: ${err}`));
         } else {
           // Initial connection — just clear any transitional banner.
           this.setSessionBanner(tabIndex, session, null);
