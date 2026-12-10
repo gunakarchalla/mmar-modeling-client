@@ -463,14 +463,22 @@ route actually changed.
 
 [global-state-object.ts](src/engine/global-state-object.ts) holds the state machine and
 [interaction-handler.ts](src/engine/interaction-handler.ts) handles clicks: its
-`onDocumentMouseDown` is the canvas's `pointerdown` listener and dispatches on the mode.
+`onDocumentMouseDown` and `onDocumentMouseUp` are the canvas's `pointerdown` and
+`pointerup` listeners, and each click dispatches on the mode.
+
+**A click, not a press.** In the modes where orbit rotation is on, a drag turns the view,
+so the handler acts only once a click is released: the same pointer and button coming up
+within 5 px of the press, in the same mode. A press that travels further was a drag and
+does nothing else. A second pointer going down meanwhile (a pinch) and a cancelled
+pointer click nothing. SelectionMode, where orbit rotation is off and the gizmo owns the
+drag, acts on the press.
 
 | # | `stateNames[n]` | A click on the canvas… | Gizmo | Orbit rotate | Cursor |
 |---|---|---|---|---|---|
 | 0 | `SelectionMode (drag)` | picks an object: attaches the transform gizmo (left = translate, right = scale, middle = rotate in 3D) and shows its attributes. Empty space → ViewMode. | on | off | grab |
 | 1 | `ViewMode` | moves the camera only; clicking an object switches to SelectionMode and picks it | off | on | pointer |
 | 2 | `DrawingMode (insert)` | drops an instance of the armed palette class at the plane hit (rounded to 0.1), with its ports and attributes | off | on | copy |
-| 3 | `DrawingModeRelationClass (line)` | the first click on an object starts a relation; clicks on empty space add bendpoints; a click on a second object closes it (a click back on the first is refused without a bendpoint between, as that line has nowhere to go); right-click abandons it | off | on | copy |
+| 3 | `DrawingModeRelationClass (line)` | the first click on an object starts a relation; clicks on empty space add bendpoints (for a relation class without a bendpoint class they only say to click an object); a click on a second object closes it (a click back on the first is refused without a bendpoint between, as that line has nowhere to go); right-click abandons it | off | on | copy |
 | 4 | `SimulationMode` | runs the clicked *button* object's simulation code | off | on | help |
 
 The engine boots in SelectionMode, and a right-click generally drops back to ViewMode.
@@ -492,8 +500,7 @@ The engine boots in SelectionMode, and a right-click generally drops back to Vie
   [consistency-checker.ts](src/engine/consistency-checker.ts): the picked class or port
   must be listed on the role for that end, and one more role instance must still fit
   the reference's min/max. A refusal shows the "not allowed" snackbar.
-- `onDocumentMouseDown` runs inside the [draw lane](#the-draw-lane), one click at a
-  time.
+- Each click runs inside the [draw lane](#the-draw-lane), one at a time.
 
 Keyboard shortcuts live in
 [useKeyboardShortcuts.ts](src/views/hooks/useKeyboardShortcuts.ts): Delete, arrow-key

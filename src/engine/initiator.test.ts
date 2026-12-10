@@ -17,6 +17,7 @@ const fakeGlobalObject = vi.hoisted(() => ({
 const mocks = vi.hoisted(() => ({
   updateMousePos: vi.fn(),
   onDocumentMouseDown: vi.fn(),
+  onDocumentMouseUp: vi.fn(),
   resize: vi.fn(),
   setState: vi.fn(),
 }));
@@ -24,7 +25,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/engine/global-definition", () => ({ globalObject: fakeGlobalObject }));
 vi.mock("@/engine/global-state-object", () => ({ globalStateObject: { setState: mocks.setState } }));
 vi.mock("@/engine/mouse-object", () => ({ mouseObject: { updateMousePos: mocks.updateMousePos } }));
-vi.mock("@/engine/interaction-handler", () => ({ interactionHandler: { onDocumentMouseDown: mocks.onDocumentMouseDown } }));
+vi.mock("@/engine/interaction-handler", () => ({
+  interactionHandler: { onDocumentMouseDown: mocks.onDocumentMouseDown, onDocumentMouseUp: mocks.onDocumentMouseUp },
+}));
 vi.mock("@/engine/resize", () => ({ resize: { resize: mocks.resize } }));
 vi.mock("@/engine/ar-initiator", () => ({ arInitiator: { enableXR: vi.fn(), render: vi.fn() } }));
 vi.mock("@/engine/scene-initiator", () => ({ sceneInitiator: { sceneInit: vi.fn(), initTransformControls: vi.fn() } }));
@@ -97,5 +100,16 @@ describe("initEventListeners", () => {
     expect(typeof fakeGlobalObject.onDocumentMouseDownEventListener).toBe("function");
     (fakeGlobalObject.onDocumentMouseDownEventListener as () => void)();
     expect(mocks.onDocumentMouseDown).toHaveBeenCalledTimes(1);
+  });
+
+  // Outside SelectionMode a click is acted on when it is released, so that a drag can
+  // turn the view; a cancelled pointer has to end the waiting press as well.
+  it("routes a release and a cancel on the canvas into onDocumentMouseUp", async () => {
+    await initiator.initEventListeners();
+
+    fakeGlobalObject.renderer.domElement.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    fakeGlobalObject.renderer.domElement.dispatchEvent(new MouseEvent("pointercancel", { bubbles: true }));
+
+    expect(mocks.onDocumentMouseUp.mock.calls.map(([event]) => (event as Event).type)).toEqual(["pointerup", "pointercancel"]);
   });
 });
