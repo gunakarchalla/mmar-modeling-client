@@ -12,12 +12,21 @@ import { SceneInstance, ClassInstance, RelationclassInstance, PortInstance } fro
 const mocks = vi.hoisted(() => ({
   globalObject: {} as any,
   loadAllSceneInstances: vi.fn(async () => undefined),
+  deletionHandler: {
+    deleteClassInstance: vi.fn(async (_instance: unknown): Promise<void> => undefined),
+    deleteRelationclassInstance: vi.fn(async (_instance: unknown): Promise<void> => undefined),
+  },
 }));
 
 vi.mock("@/engine/global-definition", () => ({ globalObject: mocks.globalObject }));
 vi.mock("./scene-tree-service", () => ({ loadAllSceneInstances: mocks.loadAllSceneInstances }));
+// The real handler drives graphic-context and the backend; what is tested here is the
+// decision to call it, and what deleteInstanceByUUID does around the call.
+vi.mock("@/engine/deletion-handler", () => ({ deletionHandler: mocks.deletionHandler }));
 
 import { expressionUtility } from "./expression-utility";
+import { eventBus } from "./event-bus";
+import { globalStateObject } from "@/engine/global-state-object";
 import { useLogStore } from "@/resources/store/logStore";
 
 // A tiny model: class A --R--> class B, where A carries a "label" attribute.
@@ -338,5 +347,88 @@ describe("ExpressionUtility — transform setters and getTransformState", () => 
     expect(await expressionUtility.getTransformState("B")).toEqual({ moving: false, rotating: false, scaling: false });
     await expressionUtility.setPositionByInstanceUUID("A", 5, 0, 0);
     expect(objectA.position.x).toBe(5);
+  });
+});
+
+describe("ExpressionUtility — deleteInstanceByUUID", () => {
+  // What the deletion does to the selection and to a relation being drawn is the
+  // deletion handler's (deletion-handler.test.ts); here, the decision to call it.
+  let recorded: string[];
+  let subscription: { dispose: () => void } | undefined;
+
+  beforeEach(() => {
+    mocks.deletionHandler.deleteClassInstance.mockClear();
+    mocks.deletionHandler.deleteRelationclassInstance.mockClear();
+    Object.assign(mocks.globalObject, {
+      render: false,
+      currentTabAccess: null,
+      sharedDocServiceRef: null,
+      camera: undefined,
+      transformControls: { dragging: false, object: undefined, mode: "translate" },
+    });
+    globalStateObject.activeState = globalStateObject.stateNames[0];
+    globalStateObject.activeStateLine = undefined;
+
+    recorded = [];
+    subscription?.dispose();
+    subscription = eventBus.subscribe("historyRecord", (payload) => recorded.push(payload.label));
+  });
+
+  it("deletes a relation instance through the relation path and records one undo step", async () => {
+    const relation = mocks.globalObject.tabContext[0].sceneInstance.relationclasses_instances[0];
+
+    expect(await expressionUtility.deleteInstanceByUUID("R")).toBe(true);
+
+    expect(mocks.deletionHandler.deleteRelationclassInstance).toHaveBeenCalledWith(relation);
+    expect(mocks.deletionHandler.deleteClassInstance).not.toHaveBeenCalled();
+    expect(recorded).toHaveLength(1);
+    expect(mocks.globalObject.render).toBe(true);
+  });
+
+  it("deletes a class instance through the class path", async () => {
+    const classA = mocks.globalObject.tabContext[0].sceneInstance.class_instances[0];
+
+    expect(await expressionUtility.deleteInstanceByUUID("A")).toBe(true);
+
+    expect(mocks.deletionHandler.deleteClassInstance).toHaveBeenCalledWith(classA);
+    expect(mocks.deletionHandler.deleteRelationclassInstance).not.toHaveBeenCalled();
+    expect(recorded).toHaveLength(1);
+  });
+
+  it("answers false for an instance the open scene does not hold, and for a port", async () => {
+    const sceneInstance = mocks.globalObject.tabContext[0].sceneInstance as SceneInstance;
+    sceneInstance.class_instances[0].port_instance.push(PortInstance.fromJS({ uuid: "P", uuid_port: "metaP" }) as PortInstance);
+
+    expect(await expressionUtility.deleteInstanceByUUID("deleted-meanwhile")).toBe(false);
+    expect(await expressionUtility.deleteInstanceByUUID("P")).toBe(false);
+
+    expect(mocks.deletionHandler.deleteClassInstance).not.toHaveBeenCalled();
+    expect(mocks.deletionHandler.deleteRelationclassInstance).not.toHaveBeenCalled();
+    expect(recorded).toHaveLength(0);
+  });
+
+  it("refuses in a shared scene the user may only read, as while it is offline", async () => {
+    mocks.globalObject.currentTabAccess = "read";
+
+    expect(await expressionUtility.deleteInstanceByUUID("R")).toBe(false);
+
+    expect(mocks.deletionHandler.deleteRelationclassInstance).not.toHaveBeenCalled();
+    expect(recorded).toHaveLength(0);
+  });
+
+  it("deletes in a shared scene the user may edit", async () => {
+    mocks.globalObject.currentTabAccess = "edit";
+
+    expect(await expressionUtility.deleteInstanceByUUID("R")).toBe(true);
+  });
+
+  it("does not wait for a drag or for a relation being drawn: when to delete is the caller's decision", async () => {
+    mocks.globalObject.transformControls.dragging = true;
+    mocks.globalObject.transformControls.object = { uuid: "B" };
+    globalStateObject.activeState = globalStateObject.stateNames[3];
+    globalStateObject.activeStateLine = {} as never;
+
+    expect(await expressionUtility.deleteInstanceByUUID("A")).toBe(true);
+    expect(await expressionUtility.deleteInstanceByUUID("R")).toBe(true);
   });
 });

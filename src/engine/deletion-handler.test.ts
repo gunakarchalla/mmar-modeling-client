@@ -8,9 +8,9 @@
 // (WebGLRenderer / troika / network). The THREE.Scene is REAL so getObjectByProperty
 // + scene.remove behave; gds fixtures are REAL via fromJS. autoSave is false so no DB
 // calls happen. Node env.
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as THREE from "three";
-import { SceneInstance, RoleInstance } from "@gds";
+import { SceneInstance, RoleInstance, PortInstance } from "@gds";
 
 const threeScene = new THREE.Scene();
 
@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
     selectedTab: 0,
     boxHelper: undefined as unknown,
     current_class_instance: undefined as unknown,
+    current_port_instance: undefined as unknown,
+    transformControls: undefined as unknown,
     scene: undefined as unknown,
   },
   graphicContext: { deleteObject: vi.fn(async () => {}) },
@@ -50,6 +52,8 @@ vi.mock("@/engine/global-state-object", () => ({
 const { deletionHandler } = await import("./deletion-handler");
 const { globalSelectedObject } = await import("./global-selected-object");
 const { eventBus } = await import("@/resources/services/event-bus");
+const { globalStateObject } = await import("./global-state-object");
+const { useSelectionStore } = await import("@/resources/store/selectionStore");
 
 const CI_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CI_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -377,5 +381,101 @@ describe("DeletionHandler.onPressDelete — acts on the selection", () => {
     expect(steps).toHaveLength(1);
 
     subscription.dispose();
+  });
+});
+
+/**
+ * The deletion paths serve undo, redo, the right-click that abandons a relation being
+ * drawn and stored code, not only the Delete key. So a deletion lets go of the selection,
+ * the active line and the engine's draw pointer only when they belong to what it deletes.
+ */
+describe("DeletionHandler — lets go only of what it deletes", () => {
+  let detach: ReturnType<typeof vi.fn>;
+  let attributeGuiRemoved: number;
+  let subscription: { dispose: () => void };
+
+  beforeEach(() => {
+    globalSelectedObject.removeObject();
+    useSelectionStore.getState().clearSelection();
+    globalStateObject.activeStateLine = undefined;
+    mocks.globalObject.current_class_instance = undefined;
+    mocks.globalObject.current_port_instance = undefined;
+    detach = vi.fn();
+    mocks.globalObject.transformControls = { detach };
+    attributeGuiRemoved = 0;
+    subscription = eventBus.subscribe("removeAttributeGui", () => attributeGuiRemoved++);
+  });
+
+  afterEach(() => subscription.dispose());
+
+  /** Select an instance as onSelectionMode does: mesh, instance, draw pointer and store. */
+  function select(uuid: string, instance: unknown, type: "class" | "relationclass" | "port") {
+    globalSelectedObject.setObject(meshFor(uuid, uuid));
+    globalSelectedObject.setSelectedInstance(instance as never);
+    mocks.globalObject.current_class_instance = type === "port" ? undefined : instance;
+    useSelectionStore.getState().setSelection(uuid, type);
+  }
+
+  it("keeps a selection that the deletion does not take", async () => {
+    const classB = sceneInstance.class_instances[1];
+    select(CI_B, classB, "class");
+
+    await deletionHandler.deleteRelationclassInstance(sceneInstance.relationclasses_instances[0]);
+
+    expect(globalSelectedObject.getSelectedInstance()).toBe(classB);
+    expect(useSelectionStore.getState().selectedInstanceUuid).toBe(CI_B);
+    expect(mocks.globalObject.current_class_instance).toBe(classB);
+    expect(detach).not.toHaveBeenCalled();
+    expect(attributeGuiRemoved).toBe(0);
+  });
+
+  it("clears the selection it deletes completely, gizmo and attribute window included", async () => {
+    select(REL, sceneInstance.relationclasses_instances[0], "relationclass");
+
+    await deletionHandler.deleteRelationclassInstance(sceneInstance.relationclasses_instances[0]);
+
+    expect(globalSelectedObject.getSelectedInstance()).toBeNull();
+    expect(useSelectionStore.getState().selectedInstanceUuid).toBeNull();
+    expect(mocks.globalObject.current_class_instance).toBeUndefined();
+    expect(detach).toHaveBeenCalledTimes(1);
+    expect(attributeGuiRemoved).toBe(1);
+  });
+
+  it("counts a selected port as part of the class it deletes", async () => {
+    const port = PortInstance.fromJS({ uuid: "port-of-a", uuid_port: "mp", uuid_class_instance: CI_A }) as PortInstance;
+    sceneInstance.class_instances[0].port_instance.push(port);
+    select("port-of-a", port, "port");
+
+    await deletionHandler.deleteClassInstance(sceneInstance.class_instances[0]);
+
+    expect(globalSelectedObject.getSelectedInstance()).toBeNull();
+    expect(useSelectionStore.getState().selectedInstanceUuid).toBeNull();
+    expect(detach).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a relation being drawn when it deletes another one", async () => {
+    const lineBeingDrawn = { uuid: "relation-being-drawn" } as never;
+    globalStateObject.activeStateLine = lineBeingDrawn;
+
+    await deletionHandler.deleteRelationclassInstance(sceneInstance.relationclasses_instances[0]);
+
+    expect(globalStateObject.activeStateLine).toBe(lineBeingDrawn);
+  });
+
+  it("drops the active line of the relation it deletes", async () => {
+    globalStateObject.activeStateLine = { uuid: REL } as never;
+
+    await deletionHandler.deleteRelationclassInstance(sceneInstance.relationclasses_instances[0]);
+
+    expect(globalStateObject.activeStateLine).toBeUndefined();
+  });
+
+  it("drops the engine's draw pointer when it names what is deleted, and only then", async () => {
+    mocks.globalObject.current_class_instance = sceneInstance.class_instances[0];
+    await deletionHandler.deleteRelationclassInstance(sceneInstance.relationclasses_instances[0]);
+    expect(mocks.globalObject.current_class_instance).toBe(sceneInstance.class_instances[0]);
+
+    await deletionHandler.deleteClassInstance(sceneInstance.class_instances[0]);
+    expect(mocks.globalObject.current_class_instance).toBeUndefined();
   });
 });

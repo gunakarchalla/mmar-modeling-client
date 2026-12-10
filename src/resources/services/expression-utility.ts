@@ -26,6 +26,7 @@ const CLAIM_VIZREP_TIMEOUT_MS = 2000;
  * `set{Position,Rotation,Scale}ByInstanceUUID` setters place class and port instances
  * (`setRotationInDegreesByInstanceUUID` takes angles instead of a quaternion), and
  * `getTransformState` tells whether someone is transforming one right now.
+ * `deleteInstanceByUUID` deletes a class or relation instance as the Delete key does.
  */
 export class ExpressionUtility {
   private globalObjectInstance = globalObject;
@@ -249,6 +250,51 @@ export class ExpressionUtility {
    */
   async getTransformState(instanceUUID: string): Promise<TransformState> {
     return transformStateOf(instanceUUID);
+  }
+
+  /**
+   * Deletes a class or relation instance of the open scene the way the Delete key does,
+   * with what goes with it: a class takes its relations and ports, a relation its
+   * bendpoints. The deletion is saved, sent to collaborators and recorded as one undo step.
+   *
+   * Answers whether it deleted anything. It leaves the scene alone and answers false when:
+   *   - the open scene holds no class or relation instance of that uuid: it is gone
+   *     already, or it is a port, which goes only with its class;
+   *   - the user may only read this shared scene, as also while it is offline: the
+   *     deletion could be neither saved nor relayed.
+   *
+   * No other checks, as with the transform setters: WHEN to delete is the caller's
+   * decision, made with `getTransformState` for instance.
+   *
+   * The deletion paths let go of the selection, and of a relation being drawn, only when
+   * they belong to what is deleted (deletion-handler `releaseIfDeleted`).
+   *
+   * For mechanisms, procedures and simulations. A vizRep draws and must not call it.
+   *
+   * @param {string} instanceUUID - The UUID of a class or relation instance of the open scene.
+   */
+  async deleteInstanceByUUID(instanceUUID: string): Promise<boolean> {
+    const sceneInstance = this.globalObjectInstance.tabContext[this.globalObjectInstance.selectedTab]?.sceneInstance;
+    if (!sceneInstance) return false;
+    const classInstance = sceneInstance.class_instances.find((candidate) => candidate.uuid === instanceUUID);
+    const relationInstance = classInstance
+      ? undefined
+      : sceneInstance.relationclasses_instances.find((candidate) => candidate.uuid === instanceUUID);
+    const instance = classInstance ?? relationInstance;
+    if (!instance) return false;
+    if (this.globalObjectInstance.currentTabAccess === "read") return false;
+
+    // Imported on demand: deletion-handler imports graphic-context, which imports this module.
+    const { deletionHandler } = await import("@/engine/deletion-handler");
+    if (relationInstance) {
+      await deletionHandler.deleteRelationclassInstance(relationInstance);
+    } else {
+      await deletionHandler.deleteClassInstance(instance);
+    }
+    // One step for the whole cascade, recorded here as onPressDelete records it for a keypress.
+    this.eventAggregator.publish("historyRecord", { label: instance.name ? `delete ${instance.name}` : "delete" });
+    this.globalObjectInstance.render = true;
+    return true;
   }
 
   /**

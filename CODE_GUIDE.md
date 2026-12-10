@@ -511,6 +511,15 @@ Delete used to act on `current_class_instance`, which named whatever had been dr
 last. It fired on a box just dropped in drawing mode, or on something a collaborator's
 change had redrawn. The class comments tell that story; don't reintroduce it.
 
+A deletion lets go of the selection only when it takes the selected instance (a
+selected port counts as part of its class). It then clears all three, gizmo and
+attribute window included, as a collaborator's deletion of the selected instance does.
+The deletion paths serve undo, redo, the right-click that abandons a relation being
+drawn, and stored code (`deleteInstanceByUUID`), not only the Delete key. So an
+unrelated selection survives a deletion, and so does a relation being drawn
+(`activeStateLine`). See `releaseIfDeleted` in
+[deletion-handler.ts](src/engine/deletion-handler.ts).
+
 Selecting also publishes `selection: { uuid }` over the active tab's awareness, so
 collaborators draw a box around the same object; `removeObject()` publishes `null`.
 
@@ -559,6 +568,13 @@ and, in a shared scene, what peers announce in their awareness state (`transform
 on every drag start and end ([transform-state.ts](src/engine/transform-state.ts)). Every
 path that scales an object, drawing included, keeps its labels and buttons at their size
 by one rule in [object-scale.ts](src/resources/util/object-scale.ts).
+
+`deleteInstanceByUUID(uuid)` deletes a class or relation instance of the open scene
+through the Delete key's own `deletionHandler` cascade, and records one undo step as
+`onPressDelete` does. It answers `false` and deletes nothing in a shared scene the user
+may only read (offline included). Like the setters it checks nothing else: when to
+delete is the caller's decision. The selection, and a relation the user is drawing, are
+left alone unless they belong to what is deleted ([Selection](#selection-three-things-that-sound-alike)).
 
 A procedure's only reach into the app is that API, so three calls exist just for it:
 `log` writes to the log window, `loadAllSceneInstances` fills the lazy scene tree so a
