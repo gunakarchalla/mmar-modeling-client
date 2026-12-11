@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { SceneInstance, ClassInstance, AttributeInstance, RelationclassInstance, RoleInstance } from "@gds";
 import type { GlobalDefinition } from "@/engine/global-definition";
 import { AXES, locallyDraggedAxes, rebaseDragBaseline } from "./drag-reconciler";
+import { applyScale, portUuidsOf } from "@/resources/util/object-scale";
 
 /**
  * The bidirectional mapping between gds instances and the shared Y.Doc: the `*ToYMap`
@@ -380,7 +381,7 @@ export function applyYDocClassChangeToSceneInstance(
       (ci.custom_variables as Record<string, unknown>)[key] = parsed;
       if (key === "scale") {
         const scale = parseScale(cvMap.get(key));
-        if (scale && threeObj) applyScaleToThreeObject(threeObj, scale);
+        if (scale && threeObj) applyScale(threeObj, scale, portUuidsOf(ci));
       } else if (threeObj) {
         applyCustomVariableToLabels(threeObj, key, parsed);
       }
@@ -623,26 +624,6 @@ function parseScale(raw: string | undefined): { x: number; y: number; z: number 
     /* ignore malformed JSON */
   }
   return null;
-}
-
-/**
- * Apply a scale to a Three.js object and inverse-scale its children so they keep
- * their absolute size. Mirrors the local scale behaviour in
- * TransformControlsEvents.onTransformControlsMouseUp (mode === 'scale').
- */
-function applyScaleToThreeObject(object: THREE.Object3D, scale: { x: number; y: number; z: number }): void {
-  object.scale.set(scale.x, scale.y, scale.z);
-  object.traverse((child: THREE.Object3D) => {
-    if (child === object) return;
-    const cv = child.userData?.custom_variables;
-    if (!cv || !("scale" in cv)) {
-      const inverse = new THREE.Vector3(1, 1, 1).divide(object.scale);
-      child.scale.set(inverse.x, inverse.y, inverse.z);
-    } else {
-      const childScale = cv["scale"] as THREE.Vector3;
-      child.scale.set(childScale.x, childScale.y, childScale.z);
-    }
-  });
 }
 
 function classInstanceToYMap(ci: ClassInstance): Y.Map<unknown> {

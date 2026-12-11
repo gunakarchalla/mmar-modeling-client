@@ -3,6 +3,7 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { globalObject } from "@/engine/global-definition";
 import { globalSelectedObject } from "@/engine/global-selected-object";
 import { transformControlsEvents } from "@/engine/transform-control-events";
+import { announceLocalTransforms } from "@/engine/transform-state";
 
 /**
  * Builds a fresh THREE.Scene for a tab: transform controls, lights, the modelling
@@ -108,6 +109,11 @@ export class SceneInitiator {
     //add event listener for transformControls
     this.globalObjectInstance.transformControls.addEventListener("change", () => this.transformControlsEvents.onTransformControlsPropertyChange());
     (this.globalObjectInstance.transformControls as any).addEventListener("mouseUp", async () => await this.transformControlsEvents.onTransformControlsMouseUp());
+    // Fired when a drag starts and when it ends: tell collaborators, so their
+    // getTransformState sees it (transform-state).
+    this.globalObjectInstance.transformControls.addEventListener("dragging-changed", () => announceLocalTransforms());
+    // A drag the old controls were in the middle of is over now.
+    announceLocalTransforms();
 
     //add again event listener for pointerdown
     this.globalObjectInstance.renderer.domElement.addEventListener("pointerdown", this.globalObjectInstance.onDocumentMouseDownEventListener);

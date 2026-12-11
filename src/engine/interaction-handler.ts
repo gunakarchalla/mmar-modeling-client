@@ -21,8 +21,31 @@ import { publishLocalChange } from "@/resources/collaboration/local-change-publi
 import { runExclusive } from "@/resources/services/draw-lock";
 
 /**
- * The canvas interaction state machine. `onDocumentMouseDown` is the renderer's
- * `pointerdown` listener and dispatches to one handler per mode:
+ * How far the pointer may travel between press and release, in CSS pixels, for the two
+ * to still make one click. Further than that it was a drag, which the orbit controls use
+ * to turn the view.
+ */
+const CLICK_TOLERANCE_PX = 5;
+
+/** A press waiting for its release, to tell a click from a drag (see `onDocumentMouseDown`). */
+interface PendingPress {
+  pointerId: number;
+  button: number;
+  x: number;
+  y: number;
+  /** The mode the press was made in: a click starts and ends in the same one. */
+  state: string;
+}
+
+/** The id of the pointer behind an event; a plain MouseEvent counts as the one mouse. */
+function pointerIdOf(event: MouseEvent): number {
+  return (event as Partial<PointerEvent>).pointerId ?? 1;
+}
+
+/**
+ * The canvas interaction state machine. `onDocumentMouseDown` and `onDocumentMouseUp`
+ * are the renderer's `pointerdown` and `pointerup` listeners, and each click dispatches
+ * to one handler per mode:
  *
  *   0 SelectionMode            pick an object, attach the transform gizmo, show its
  *                              attributes (left = translate, right = scale,
@@ -30,9 +53,13 @@ import { runExclusive } from "@/resources/services/draw-lock";
  *   1 ViewMode                 camera only; clicking an object switches to selection
  *   2 DrawingMode              drop an instance of the selected palette class
  *   3 DrawingModeRelationClass draw a relation: the first click sets the from-end,
- *                              clicks on empty space add bendpoints, the click on a
- *                              second object closes it; right-click abandons it
+ *                              clicks on empty space add bendpoints (when the relation
+ *                              class has a bendpoint class), the click on a second
+ *                              object closes it; right-click abandons it
  *   4 SimulationMode           run the clicked button object's simulation expression
+ *
+ * SelectionMode acts on the press. Every other mode acts when a click is released, so
+ * that a drag can turn the view there (see `onDocumentMouseDown`).
  *
  * See https://github.com/MM-AR/mmar/wiki/InteractionHandler for the sequence diagram.
  *
@@ -70,10 +97,56 @@ import { runExclusive } from "@/resources/services/draw-lock";
   private deletionHandler = deletionHandler;
   private simulationUtility = simulationUtility;
 
-  //function that is called on mouse click
+  /** The press of a click in a mode that acts on the release; see `onDocumentMouseDown`. */
+  private pendingPress: PendingPress | undefined;
+
   // ------------------------------------
   // check sequence diagram in the wiki of mm-ar: https://github.com/MM-AR/mmar/wiki/InteractionHandler
   // ------------------------------------
+  /**
+   * The canvas's `pointerdown` listener.
+   *
+   * In SelectionMode the press itself picks the object: the gizmo it attaches is what the
+   * user goes on to drag, and orbit rotation is off there. In every other mode a drag
+   * turns the view, so the press only marks where a click may begin, and
+   * `onDocumentMouseUp` acts when the button comes up again close by. Acting on the press
+   * made every drag that turned the view also drop an instance, start or bend a relation,
+   * pick the object under the pointer or run a simulation button. In 3D, with an object
+   * as large as the canvas, no drag could start anywhere without one of those.
+   *
+   * A second pointer going down while a press waits makes a gesture, a pinch say, so the
+   * waiting press clicks nothing.
+   */
+  async onDocumentMouseDown(event: MouseEvent) {
+    const state = this.globalStateObject.getState();
+    if (state === this.globalStateObject.stateNames[0]) {
+      await runExclusive(() => this.dispatchClick(event));
+      return;
+    }
+    if (this.pendingPress && this.pendingPress.pointerId !== pointerIdOf(event)) {
+      this.pendingPress = undefined;
+      return;
+    }
+    this.pendingPress = { pointerId: pointerIdOf(event), button: event.button, x: event.clientX, y: event.clientY, state };
+  }
+
+  /**
+   * The canvas's `pointerup` and `pointercancel` listener. It ends the click a press
+   * began in `onDocumentMouseDown`, if it was one: the same pointer and button coming up
+   * in the same mode, within `CLICK_TOLERANCE_PX` of the press. A cancelled pointer, one
+   * the browser took over, clicks nothing. The orbit controls capture the pointer while
+   * it is down, so the release reaches the canvas wherever it happens.
+   */
+  async onDocumentMouseUp(event: MouseEvent) {
+    const press = this.pendingPress;
+    if (!press || press.pointerId !== pointerIdOf(event)) return;
+    this.pendingPress = undefined;
+    if (event.type === "pointercancel" || event.button !== press.button) return;
+    if (this.globalStateObject.getState() !== press.state) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > CLICK_TOLERANCE_PX) return;
+    await runExclusive(() => this.dispatchClick(event));
+  }
+
   /**
    * Runs one click's worth of work, and only one at a time.
    *
@@ -84,11 +157,7 @@ import { runExclusive } from "@/resources/services/draw-lock";
    * The per-click fields this class parks on `this` are inside the lane too, so a second
    * click cannot overwrite them while the first is still being served.
    */
-  async onDocumentMouseDown(event: MouseEvent) {
-    await runExclusive(() => this.dispatchMouseDown(event));
-  }
-
-  private async dispatchMouseDown(event: MouseEvent) {
+  private async dispatchClick(event: MouseEvent) {
     this.clickedButton = event.button;
     this.dragging = this.globalObjectInstance.transformControls.dragging;
     this.programState = this.globalStateObject.getState();
@@ -229,7 +298,7 @@ import { runExclusive } from "@/resources/services/draw-lock";
    * has to happen before the new object is set), then runs the same `selectObject`
    * routine a canvas pick does, and optionally pans the camera to the object.
    *
-   * Runs in the same lane as a click (see `onDocumentMouseDown`): it writes the selection
+   * Runs in the same lane as a click (see `dispatchClick`): it writes the selection
    * pointers a click or a peer's draw pass may be writing at the same time.
    *
    * A no-op (logged) when nothing in the active tab is drawn for that UUID.
@@ -418,9 +487,10 @@ import { runExclusive } from "@/resources/services/draw-lock";
 
   /**
    * Drawing mode for relation classes: click 1 creates the relation + its `role_from`
-   * and starts the active line; clicks on the plane add bendpoints; the click on a
-   * second element finalizes the relation + its `role_to`. Right-click resets or
-   * deletes the in-creation relation. Start/end points are consistency-checked.
+   * and starts the active line; clicks on the plane add bendpoints, or only say how to
+   * go on when the relation class has no bendpoint class; the click on a second element
+   * finalizes the relation + its `role_to`. Right-click resets or deletes the
+   * in-creation relation. Start/end points are consistency-checked.
    */
   async onDrawingModeRelationclass() {
     //objects to intersect with this raycaster
@@ -534,11 +604,6 @@ import { runExclusive } from "@/resources/services/draw-lock";
     //if click on plane
     //-----------------------
     else if (this.intersects.length == 0 && this.globalStateObject.activeStateLine && this.clickedButton == 0) {
-      // set variable to false to make sure that there is no update during the creation of a relationclassinstance if autoSave is enabled
-      if (this.globalObjectInstance.autoSave) {
-        this.globalObjectInstance.doSceneInstancePatch = false;
-      }
-
       const newPos = this.globalObjectInstance.mousePointer3d.position.clone();
 
       //we create an instance of the BendPoint_Class
@@ -548,7 +613,20 @@ import { runExclusive } from "@/resources/services/draw-lock";
       //get metaclass from parent class_instance
       const relationclass: Relationclass = (await this.metaUtility.getMetaRelationclass(relationclass_instance.uuid_relationclass))!;
 
-      const bendpoint_class: Class = (await this.metaUtility.getMetaClass(relationclass.bendpoint))!;
+      // A relation class need not have bendpoints. Without a bendpoint class there is
+      // nothing to put on the line, so the click only says how to go on, and the line
+      // stays in creation for a click on an object to end it.
+      const bendpoint_class: Class | undefined = relationclass.bendpoint ? await this.metaUtility.getMetaClass(relationclass.bendpoint) : undefined;
+      if (!bendpoint_class) {
+        this.logger.notify(`${relationclass.name} has no bendpoints: click an object to end it.`, "info");
+        return;
+      }
+
+      // set variable to false to make sure that there is no update during the creation of a relationclassinstance if autoSave is enabled
+      if (this.globalObjectInstance.autoSave) {
+        this.globalObjectInstance.doSceneInstancePatch = false;
+      }
+
       const bendpoint_instance: ClassInstance = await this.instanceCreationHandler.createBendpointInstance(newPos.x, newPos.y, newPos.z, bendpoint_class.geometry, bendpoint_class.uuid);
       const bendpoint_instance_object: THREE.Mesh = this.globalObjectInstance.dragObjects.find((object) => object.uuid == bendpoint_instance.uuid)!;
 
@@ -601,7 +679,12 @@ import { runExclusive } from "@/resources/services/draw-lock";
       const inCreation = sceneInstance.relationclasses_instances.find((element) => element.uuid == this.globalStateObject.activeStateLine!.uuid)!;
       const linePoints = inCreation.line_points as { UUID: string }[];
       if (linePoints.length <= 2 && linePoints[0]?.UUID == this.intersect.object.uuid) {
-        this.logger.log("A relation cannot end on the object it starts on. Click empty space first to add a bendpoint.", "error");
+        // Only a relation class with bendpoints has a way round.
+        this.logger.error(
+          relationclass?.bendpoint
+            ? "A relation cannot end on the object it starts on. Click empty space first to add a bendpoint."
+            : "A relation cannot end on the object it starts on.",
+        );
         return;
       }
 

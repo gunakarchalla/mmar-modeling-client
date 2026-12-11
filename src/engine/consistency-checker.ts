@@ -12,8 +12,8 @@ import { reportMetamodelViolation } from "@/resources/services/metamodel-constra
  * the reference's min/max. Both ends run the same check against a different role —
  * `role_from` for the start point, `role_to` for the end point.
  *
- * A rejection is reported twice on purpose: once at "error" level, which the logger
- * surfaces as a snackbar the user sees, and once at "close" level for the log window.
+ * A rejection is reported through `reportMetamodelViolation`: the error snackbar the
+ * user sees, and a line in the log window.
  */
 export class ConsistencyChecker {
   private globalObjectInstance = globalObject;

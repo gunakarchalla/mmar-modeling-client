@@ -10,6 +10,7 @@ import { eventBus } from "./event-bus";
 import { runExclusive } from "./draw-lock";
 import { logger } from "./logger";
 import { describeError } from "@/resources/util/describe-error";
+import { applyScale, portUuidsOf } from "@/resources/util/object-scale";
 import { sharedDocService } from "@/resources/collaboration/shared-doc-service";
 import { applyLocalChangeToYDoc, type LocalChangeType } from "@/resources/collaboration/y-mapping";
 import { useHistoryStore } from "@/resources/store/historyStore";
@@ -84,7 +85,7 @@ export class HistoryService {
     eventBus.subscribe("historyRecord", (payload) => {
       if (payload?.afterTransformSync) {
         void this.recordAfterTransformSync(payload.label, payload).catch((error) =>
-          logger.log(`History record failed: ${describeError(error)}`, "error"),
+          logger.error(`History record failed: ${describeError(error)}`),
         );
         return;
       }
@@ -252,7 +253,7 @@ export class HistoryService {
       this.markDirty();
       logger.log(`${delta < 0 ? "Undo" : "Redo"}${step.label ? `: ${step.label}` : ""}`, "info");
     } catch (error) {
-      logger.log(`${delta < 0 ? "Undo" : "Redo"} failed: ${describeError(error)}`, "error");
+      logger.error(`${delta < 0 ? "Undo" : "Redo"} failed: ${describeError(error)}`);
     } finally {
       this.applying = false;
       // Whatever the step did, it happened while `applying` suppressed recording; the
@@ -442,7 +443,9 @@ export class HistoryService {
       | { x: number; y: number; z: number }
       | undefined;
     if (scale) {
-      object.scale.set(scale.x, scale.y, scale.z);
+      // Labels and buttons keep their size, by the rule every scaling path shares; this
+      // used to set the object's scale alone, leaving them stretched until a redraw.
+      applyScale(object, scale, portUuidsOf(json));
       object.userData.custom_variables = { ...(object.userData.custom_variables ?? {}), scale };
     }
 

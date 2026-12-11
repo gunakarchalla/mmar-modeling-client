@@ -73,7 +73,7 @@ vi.mock("@/resources/services/meta-utility", () => ({
   },
 }));
 vi.mock("@/resources/collaboration/local-change-publisher", () => ({ publishLocalChange: vi.fn() }));
-vi.mock("@/resources/services/logger", () => ({ logger: { log: vi.fn() } }));
+vi.mock("@/resources/services/logger", () => ({ logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() } }));
 vi.mock("@/resources/services/instance-utility", () => ({ instanceUtility: {} }));
 vi.mock("@/engine/global-state-object", () => ({ globalStateObject: { setState: vi.fn() } }));
 vi.mock("@/engine/global-relationclass-object", () => ({ globalRelationclassObject: {} }));

@@ -12,7 +12,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import * as Y from "yjs";
 import * as THREE from "three";
-import { SceneInstance, ClassInstance, RelationclassInstance, AttributeInstance } from "@gds";
+import { SceneInstance, ClassInstance, RelationclassInstance, AttributeInstance, PortInstance } from "@gds";
 import type { GlobalDefinition } from "@/engine/global-definition";
 import {
   sceneInstanceToYDoc,
@@ -457,6 +457,31 @@ describe("applyYDocClassChangeToSceneInstance", () => {
     expect([mesh.scale.x, mesh.scale.y, mesh.scale.z]).toEqual([4, 4, 4]);
     const ci = sceneB.class_instances.find((c) => c.uuid === CI_UUID)!;
     expect((ci.custom_variables as Record<string, unknown>).scale).toEqual({ x: 4, y: 4, z: 4 });
+  });
+
+  // A peer's resize used to walk the whole tree, giving a port's labels the inverse of the
+  // class's scale on top of the port's own. It now follows the rule drawing uses.
+  it("keeps labels at their size and leaves ports alone on a remote scale", () => {
+    const mesh = new THREE.Mesh();
+    Object.defineProperty(mesh, "uuid", { value: CI_UUID });
+    const label = new THREE.Object3D();
+    const port = new THREE.Object3D();
+    port.uuid = "port-x";
+    port.scale.set(3, 3, 3);
+    const portLabel = new THREE.Object3D();
+    portLabel.scale.set(0.5, 0.5, 0.5);
+    port.add(portLabel);
+    mesh.add(label, port);
+    threeScene.add(mesh);
+    sceneB.class_instances.find((c) => c.uuid === CI_UUID)!.port_instance = [{ uuid: "port-x" } as PortInstance];
+
+    relayAndApply(ydoc, docB, "class_instances", applyTo);
+    applyLocalChangeToYDoc(ydoc, { type: "scale", classInstanceUuid: CI_UUID, x: 4, y: 4, z: 4 }, {});
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(ydoc));
+
+    expect(label.scale.toArray()).toEqual([0.25, 0.25, 0.25]);
+    expect(port.scale.toArray()).toEqual([3, 3, 3]);
+    expect(portLabel.scale.toArray()).toEqual([0.5, 0.5, 0.5]);
   });
 
   it("reconstructs a remotely added class instance as a real gds ClassInstance", () => {

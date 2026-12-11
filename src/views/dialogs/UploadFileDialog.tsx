@@ -108,7 +108,7 @@ export default function UploadFileDialog() {
         closeDialog("uploadFile");
       }
     } catch (error) {
-      logger.log("File upload failed: " + describeError(error), "error");
+      logger.error("File upload failed: " + describeError(error));
     } finally {
       setUploading(false);
     }
@@ -173,7 +173,7 @@ export default function UploadFileDialog() {
         <Button onClick={() => closeDialog("uploadFile")}>Cancel</Button>
         <Button
           onClick={() =>
-            void upload().catch((err) => logger.log("File upload failed: " + describeError(err), "error"))
+            void upload().catch((err) => logger.error("File upload failed: " + describeError(err)))
           }
           disabled={uploadDisabled}
         >

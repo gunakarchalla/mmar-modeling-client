@@ -65,7 +65,7 @@ export default function AlgorithmDialog() {
     setIndependentAlgorithmChoice("");
     setDependentAlgorithmChoice("");
     void getProcedures().catch((err) =>
-      logger.log(`Could not load algorithms: ${describeError(err)}`, "error"),
+      logger.error(`Could not load algorithms: ${describeError(err)}`),
     );
   }, [open, getProcedures]);
 
@@ -90,7 +90,7 @@ export default function AlgorithmDialog() {
   }
 
   const run = (fn: () => Promise<void>) => () =>
-    void fn().catch((err) => logger.log(`Algorithm failed: ${describeError(err)}`, "error"));
+    void fn().catch((err) => logger.error(`Algorithm failed: ${describeError(err)}`));
 
   return (
     <Dialog open={open} onClose={() => closeDialog("algorithm")} maxWidth="sm" fullWidth>

@@ -82,7 +82,7 @@ export default function UploadGltfDialog() {
         <Button
           disabled={!file}
           onClick={() =>
-            void load().catch((err) => logger.log("GLTF upload failed: " + describeError(err), "error"))
+            void load().catch((err) => logger.error("GLTF upload failed: " + describeError(err)))
           }
         >
           Load

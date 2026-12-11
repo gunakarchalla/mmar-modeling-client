@@ -117,7 +117,7 @@ export default function PlainAttributeRow({ enhanced, isFileAttribute, owner, on
     attributeInstance.value = next;
     setValue(next);
     void applyFieldChange(attributeInstance, owner).catch((err) =>
-      logger.log("attribute change failed: " + describeError(err), "error"),
+      logger.error("attribute change failed: " + describeError(err)),
     );
     return true;
   }
@@ -148,7 +148,7 @@ export default function PlainAttributeRow({ enhanced, isFileAttribute, owner, on
         // Store it in local cache for future use
         await metaUtility.setFile(attributeInstance.value, file);
       } catch (error) {
-        logger.log(`Failed to download file: ${describeError(error)}`, "error");
+        logger.error(`Failed to download file: ${describeError(error)}`);
         return;
       }
     }
@@ -229,7 +229,7 @@ export default function PlainAttributeRow({ enhanced, isFileAttribute, owner, on
               disabled={readOnly}
               onClick={() =>
                 void deleteFile().catch((err) =>
-                  logger.log("delete file failed: " + describeError(err), "error"),
+                  logger.error("delete file failed: " + describeError(err)),
                 )
               }
             >
@@ -242,7 +242,7 @@ export default function PlainAttributeRow({ enhanced, isFileAttribute, owner, on
               sx={{ width: "100%" }}
               onClick={() =>
                 void downloadFile().catch((err) =>
-                  logger.log("download file failed: " + describeError(err), "error"),
+                  logger.error("download file failed: " + describeError(err)),
                 )
               }
             >

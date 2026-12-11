@@ -64,7 +64,7 @@ export default function MapFromFileDialog() {
       return;
     }
     setFile(null);
-    void refreshEligibility().catch((err) => logger.log(describeError(err), "error"));
+    void refreshEligibility().catch((err) => logger.error(describeError(err)));
   }, [open, refreshEligibility]);
 
   async function upload() {
@@ -98,7 +98,7 @@ export default function MapFromFileDialog() {
       // diff the whole scene to work out what the import produced.
       historyService.record("map from file");
     } catch (e) {
-      logger.log(`Mapping failed: ${describeError(e)}`, "error");
+      logger.error(`Mapping failed: ${describeError(e)}`);
     } finally {
       // Ensure transient structures don't survive the import. Mesh data referenced by
       // created instances (urdfVizRep) stays alive as needed.
@@ -134,7 +134,7 @@ export default function MapFromFileDialog() {
       {showUploader && (
         <DialogActions>
           <Button
-            onClick={() => void upload().catch((err) => logger.log(describeError(err), "error"))}
+            onClick={() => void upload().catch((err) => logger.error(describeError(err)))}
             disabled={!file}
           >
             Upload

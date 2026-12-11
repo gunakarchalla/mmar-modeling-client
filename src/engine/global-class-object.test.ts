@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/engine/global-definition", () => ({ globalObject: {} }));
-vi.mock("@/resources/services/logger", () => ({ logger: { log: vi.fn() } }));
+vi.mock("@/resources/services/logger", () => ({ logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() } }));
 vi.mock("@/resources/services/meta-utility", () => ({ metaUtility: { Files: mocks.files } }));
 
 import { globalClassObject } from "./global-class-object";

@@ -8,8 +8,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const logCalls: Array<[string, string]> = [];
+const notifyCalls: Array<[string, string]> = [];
 vi.mock("./logger", () => ({
-  logger: { log: (value: string, status: string) => logCalls.push([value, status]) },
+  logger: {
+    log: (value: string, status: string) => logCalls.push([value, status]),
+    notify: (message: string, severity: string) => notifyCalls.push([message, severity]),
+  },
 }));
 
 import {
@@ -29,6 +33,7 @@ function metaAttribute(regex_value: string | null, name = "Float") {
 
 beforeEach(() => {
   logCalls.length = 0;
+  notifyCalls.length = 0;
 });
 
 describe("attributeValueMatchesRegex", () => {
@@ -90,22 +95,20 @@ describe("attributeValueMatchesRegex", () => {
 });
 
 describe("reportMetamodelViolation", () => {
-  it("raises the snackbar and writes the detail to the log window", () => {
+  it("shows the short message in the snackbar and writes the detail to the log window", () => {
     reportMetamodelViolation('"abc" is not a valid Float value for Speed.');
 
-    // "error" is what logStore turns into the snackbar; "close" is log-window only.
-    expect(logCalls[0]).toEqual([NOT_ALLOWED_MESSAGE, "error"]);
-    expect(logCalls[1][1]).toBe("close");
-    expect(logCalls[1][0]).toContain('"abc" is not a valid Float value for Speed.');
+    expect(notifyCalls).toEqual([[NOT_ALLOWED_MESSAGE, "error"]]);
+    expect(logCalls).toHaveLength(1);
+    expect(logCalls[0][1]).toBe("error");
+    expect(logCalls[0][0]).toContain('"abc" is not a valid Float value for Speed.');
   });
 
   it("logs the bare message when there is no detail", () => {
     reportMetamodelViolation();
 
-    expect(logCalls).toEqual([
-      [NOT_ALLOWED_MESSAGE, "error"],
-      [NOT_ALLOWED_MESSAGE, "close"],
-    ]);
+    expect(notifyCalls).toEqual([[NOT_ALLOWED_MESSAGE, "error"]]);
+    expect(logCalls).toEqual([[NOT_ALLOWED_MESSAGE, "error"]]);
   });
 });
 

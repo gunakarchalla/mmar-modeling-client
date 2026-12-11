@@ -62,7 +62,7 @@ export default function DeleteSceneDialog() {
     const target = payload?.sceneInstance ?? null;
     setSceneInstance(target);
     if (!target) {
-      logger.log("Delete dialog opened without a SceneInstance — nothing to delete", "error");
+      logger.error("Delete dialog opened without a SceneInstance — nothing to delete");
     }
   }, [open]);
 
@@ -85,7 +85,7 @@ export default function DeleteSceneDialog() {
           ? "You don't have enough authorization to delete this scene instance."
           : "An error occurred while deleting this scene instance.",
       );
-      logger.log(`SceneInstance ${uuid} delete failed: ${describeError(error)}`, "error");
+      logger.error(`SceneInstance ${uuid} delete failed: ${describeError(error)}`);
       return;
     }
     logger.log("SceneInstance" + uuid + " deleted", "delete");
@@ -129,7 +129,7 @@ export default function DeleteSceneDialog() {
         <Button
           color="error"
           onClick={() =>
-            void deleteScene().catch((err) => logger.log(describeError(err), "error"))
+            void deleteScene().catch((err) => logger.error(describeError(err)))
           }
           disabled={deleting}
         >

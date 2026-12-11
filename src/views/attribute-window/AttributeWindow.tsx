@@ -60,7 +60,7 @@ export default function AttributeWindow() {
       .then((next) => {
         if (runId === runIdRef.current) setGroups(next);
       })
-      .catch((err) => logger.log("attribute window update failed: " + describeError(err), "error"));
+      .catch((err) => logger.error("attribute window update failed: " + describeError(err)));
   }, []);
 
   // A rebuild delayed by 10 ms. The delay lets the text meshes finish updating against
@@ -91,7 +91,7 @@ export default function AttributeWindow() {
       if (!attributeInstance) return;
       void hybridAlgorithmsService
         .checkHybridAlgorithms(attributeInstance)
-        .catch((err) => logger.log("hybrid algorithms failed: " + describeError(err), "error"));
+        .catch((err) => logger.error("hybrid algorithms failed: " + describeError(err)));
     },
     [rebuild],
   );

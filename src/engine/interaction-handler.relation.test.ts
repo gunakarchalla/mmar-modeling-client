@@ -7,6 +7,10 @@ import * as THREE from "three";
  * Two ways a relation used to be saved and never seen: one ending on the object it
  * starts on (the animator has no second object to route to), and one whose last routing
  * frame missed the short window after the click, so its line kept ending at the pointer.
+ *
+ * Also the click on empty space while a relation is drawn, which adds a bendpoint: a
+ * relation class need not have a bendpoint class, and the click used to throw for one
+ * that has none.
  */
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -22,7 +26,9 @@ const fakeGlobal = vi.hoisted(() => ({
     autoSave: false,
     objectScaled: false,
     render: false,
-    mousePointer3d: { uuid: "pointer" },
+    // vi.hoisted runs before the imports, so no THREE here: the handler only clones it.
+    mousePointer3d: { uuid: "pointer", position: { clone: () => ({ x: 1, y: 2, z: 0 }) } },
+    doSceneInstancePatch: true,
   },
 }));
 vi.mock("@/engine/global-definition", () => fakeGlobal);
@@ -46,9 +52,17 @@ const mocks = vi.hoisted(() => ({
     addLastLinePoint: vi.fn(),
     addPointToClassInstance: vi.fn((relation: any, object: { uuid: string }) => relation.line_points.push({ UUID: object.uuid })),
     createRoleInstance: vi.fn(async () => ({ uuid: "role-uuid" })),
+    createBendpointInstance: vi.fn(async () => ({ uuid: "bendpoint" })),
+    addLinePoint: vi.fn((_line: unknown, _position: unknown, object: { uuid: string }) => object),
+  },
+  metaUtility: {
+    parseMetaFunction: vi.fn(async () => async () => undefined),
+    getTabContextSceneType: vi.fn(async () => ({ relationclasses: [{ uuid: RELATIONCLASS, name: "Flow", bendpoint: null as string | null }] })),
+    getMetaRelationclass: vi.fn(async () => ({ uuid: RELATIONCLASS, name: "Flow", bendpoint: null as string | null })),
+    getMetaClass: vi.fn(async (uuid: string) => ({ uuid, geometry: "async function vizRep(gc) {}" })),
   },
   consistencyChecker: { checkEndPoint: vi.fn(() => true) },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/engine/global-state-object", () => ({ globalStateObject: mocks.globalStateObject }));
 vi.mock("@/engine/global-relationclass-object", () => ({ globalRelationclassObject: mocks.globalRelationclassObject }));
@@ -61,12 +75,7 @@ vi.mock("@/resources/services/instance-utility", () => ({
     getAllPortInstancesOfTabContext: vi.fn(async () => []),
   },
 }));
-vi.mock("@/resources/services/meta-utility", () => ({
-  metaUtility: {
-    parseMetaFunction: vi.fn(async () => async () => undefined),
-    getTabContextSceneType: vi.fn(async () => ({ relationclasses: [{ uuid: RELATIONCLASS }] })),
-  },
-}));
+vi.mock("@/resources/services/meta-utility", () => ({ metaUtility: mocks.metaUtility }));
 vi.mock("@/resources/collaboration/local-change-publisher", () => ({ publishLocalChange: vi.fn() }));
 
 // The rest of the engine graph the handler pulls in, stubbed to inert objects.
@@ -84,7 +93,7 @@ const { eventBus } = await import("@/resources/services/event-bus");
 
 /** The relation being drawn, its line so far, and a left click on the object `target`. */
 function drawing(linePoints: string[], target: string) {
-  const relation: any = { uuid: RELATION, name: "Flow", line_points: linePoints.map((uuid) => ({ UUID: uuid })) };
+  const relation: any = { uuid: RELATION, uuid_relationclass: RELATIONCLASS, name: "Flow", line_points: linePoints.map((uuid) => ({ UUID: uuid })) };
   mocks.scene.class_instances = [{ uuid: A }, { uuid: B }];
   mocks.scene.relationclasses_instances = [relation];
   mocks.globalStateObject.activeStateLine = { uuid: RELATION };
@@ -108,7 +117,7 @@ describe("interaction-handler: the click that closes a relation", () => {
 
     await interactionHandler.onDrawingModeRelationclass();
 
-    expect(mocks.logger.log).toHaveBeenCalledWith(expect.stringContaining("cannot end on the object it starts on"), "error");
+    expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining("cannot end on the object it starts on"));
     expect(relation.role_instance_to).toBeUndefined();
     expect(mocks.instanceCreationHandler.addLastLinePoint).not.toHaveBeenCalled();
     expect(mocks.globalStateObject.activeStateLine).toEqual({ uuid: RELATION });
@@ -155,5 +164,67 @@ describe("interaction-handler: the click that closes a relation", () => {
     sub.dispose();
 
     expect(received).toEqual([]);
+  });
+});
+
+/** The relation being drawn, its line so far, and a left click on empty space. */
+function drawingIntoEmptySpace(linePoints: string[]) {
+  const relation = drawing(linePoints, A);
+  fakeGlobal.globalObject.raycaster.intersectObjects.mockReturnValue([]);
+  fakeGlobal.globalObject.dragObjects = [{ uuid: "bendpoint" }];
+  return relation;
+}
+
+/** Whether the relation class behind the palette entry and the line has a bendpoint class. */
+function withBendpointClass(bendpoint: string | null) {
+  mocks.metaUtility.getTabContextSceneType.mockResolvedValue({ relationclasses: [{ uuid: RELATIONCLASS, name: "Flow", bendpoint }] });
+  mocks.metaUtility.getMetaRelationclass.mockResolvedValue({ uuid: RELATIONCLASS, name: "Flow", bendpoint });
+}
+
+describe("interaction-handler: a click on empty space while a relation is drawn", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.globalRelationclassObject.relationClassUUID = [RELATIONCLASS];
+    fakeGlobal.globalObject.autoSave = true;
+    fakeGlobal.globalObject.doSceneInstancePatch = true;
+  });
+
+  it("adds a bendpoint to the line where the relation class has a bendpoint class", async () => {
+    withBendpointClass("bendpoint-class");
+    const relation = drawingIntoEmptySpace([A, "pointer"]);
+
+    await interactionHandler.onDrawingModeRelationclass();
+
+    expect(mocks.instanceCreationHandler.createBendpointInstance).toHaveBeenCalledWith(1, 2, 0, "async function vizRep(gc) {}", "bendpoint-class");
+    expect(relation.line_points.map((point: { UUID: string }) => point.UUID)).toEqual([A, "bendpoint", "pointer"]);
+  });
+
+  it("only says how to go on where it has none, and keeps the line in creation", async () => {
+    withBendpointClass(null);
+    const relation = drawingIntoEmptySpace([A, "pointer"]);
+
+    await interactionHandler.onDrawingModeRelationclass();
+
+    expect(mocks.logger.notify).toHaveBeenCalledWith("Flow has no bendpoints: click an object to end it.", "info");
+    expect(mocks.instanceCreationHandler.createBendpointInstance).not.toHaveBeenCalled();
+    expect(relation.line_points.map((point: { UUID: string }) => point.UUID)).toEqual([A, "pointer"]);
+    expect(mocks.globalStateObject.activeStateLine).toEqual({ uuid: RELATION });
+    // Nothing was drawn, so the auto-save is not held back for it.
+    expect(fakeGlobal.globalObject.doSceneInstancePatch).toBe(true);
+  });
+
+  it("suggests a bendpoint for a relation back to its start only where one can be added", async () => {
+    withBendpointClass(null);
+    drawing([A, "pointer"], A);
+    await interactionHandler.onDrawingModeRelationclass();
+
+    withBendpointClass("bendpoint-class");
+    drawing([A, "pointer"], A);
+    await interactionHandler.onDrawingModeRelationclass();
+
+    expect(mocks.logger.error.mock.calls).toEqual([
+      ["A relation cannot end on the object it starts on."],
+      ["A relation cannot end on the object it starts on. Click empty space first to add a bendpoint."],
+    ]);
   });
 });

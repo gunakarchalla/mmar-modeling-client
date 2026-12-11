@@ -7,9 +7,7 @@ import { SceneInstance } from "@gds/models/instance/Instance_scenes.structure";
 import { ClassInstance } from "@gds/models/instance/Instance_classes.structure";
 import { apiFetch, ApiError, responseErrorMessage } from "./api";
 import { getToken } from "./token";
-import { useLogStore } from "@/resources/store/logStore";
-
-const log = (value: string, status: string) => useLogStore.getState().log(value, status);
+import { logger } from "./logger";
 
 /** Shape returned by GET /instances/sceneInstances/:uuid/access. */
 export interface AccessEntry {
@@ -34,7 +32,7 @@ function authHeaders(): Record<string, string> {
  * before it is returned, so callers get live gds objects rather than plain JSON — the
  * rest of the client depends on `instanceof` checks holding.
  *
- * Failures are logged (which raises the snackbar) and the call resolves to `undefined`
+ * Failures go to `logger.error` (log window and error snackbar), and the call resolves to `undefined`
  * or `[]`. The few endpoints whose caller must branch on the status code throw an
  * `ApiError` instead; see api.ts.
  */
@@ -71,7 +69,7 @@ export class BackendService {
       const metamodel = Metamodel.fromJS(data);
       return metamodel.sceneTypes ?? [];
     } catch (error) {
-      log(`Error getting scene types: ${error}`, "error");
+      logger.error(`Error getting scene types: ${error}`);
       return [];
     }
   }
@@ -86,7 +84,7 @@ export class BackendService {
       if (!response.ok) throw new Error(`Failed to get attribute (${response.status})`);
       return Attribute.fromJS(await response.json()) as Attribute;
     } catch (error) {
-      log(`Error getting attribute: ${error}`, "error");
+      logger.error(`Error getting attribute: ${error}`);
     }
   }
 
@@ -107,7 +105,7 @@ export class BackendService {
       const data = await response.json();
       return Array.isArray(data) ? data.map((item) => Procedure.fromJS(item) as Procedure) : [];
     } catch (error) {
-      log(`Error getting procedures: ${error}`, "error");
+      logger.error(`Error getting procedures: ${error}`);
       return [];
     }
   }
@@ -125,7 +123,7 @@ export class BackendService {
         ? data.map((item) => Procedure.fromJS(item) as Procedure)
         : [];
     } catch (error) {
-      log(`Error getting assigned procedures: ${error}`, "error");
+      logger.error(`Error getting assigned procedures: ${error}`);
       return [];
     }
   }
@@ -145,7 +143,7 @@ export class BackendService {
         ? data.map((item) => SceneInstance.fromJS(item) as SceneInstance)
         : [];
     } catch (error) {
-      log(`Error getting scene instances: ${error}`, "error");
+      logger.error(`Error getting scene instances: ${error}`);
       return [];
     }
   }
@@ -160,7 +158,7 @@ export class BackendService {
       if (!response.ok) throw new Error(`Failed to get scene instance (${response.status})`);
       return SceneInstance.fromJS(await response.json()) as SceneInstance;
     } catch (error) {
-      log(`Error getting scene instance: ${error}`, "error");
+      logger.error(`Error getting scene instance: ${error}`);
     }
   }
 
@@ -177,7 +175,7 @@ export class BackendService {
       if (!response.ok) throw new Error(`Failed to create scene instance (${response.status})`);
       return SceneInstance.fromJS(await response.json()) as SceneInstance;
     } catch (error) {
-      log(`Error creating scene instance: ${error}`, "error");
+      logger.error(`Error creating scene instance: ${error}`);
     }
   }
 
@@ -190,7 +188,7 @@ export class BackendService {
    * misleading "404" to the snackbar on every new scene).
    *
    * THROWS ApiError instead of swallowing — persistSceneInstanceToDB still branches on
-   * a 403 (no edit rights on a shared scene). No log(..., 'error') here — see
+   * a 403 (no edit rights on a shared scene). No logger.error here — see
    * sceneAccessPOST; the caller decides what is an error.
    */
   async sceneInstancesPATCH(
@@ -224,7 +222,7 @@ export class BackendService {
       const data = await response.json();
       return Array.isArray(data) ? data : [];
     } catch (error) {
-      log(`Error deleting scene instance: ${error}`, "error");
+      logger.error(`Error deleting scene instance: ${error}`);
       return [];
     }
   }
@@ -242,7 +240,7 @@ export class BackendService {
       const data = await response.json();
       return Array.isArray(data) ? data : [];
     } catch (error) {
-      log(`Error deleting class instance: ${error}`, "error");
+      logger.error(`Error deleting class instance: ${error}`);
       return [];
     }
   }
@@ -258,7 +256,7 @@ export class BackendService {
       const data = await response.json();
       return Array.isArray(data) ? data : [];
     } catch (error) {
-      log(`Error deleting relation instance: ${error}`, "error");
+      logger.error(`Error deleting relation instance: ${error}`);
       return [];
     }
   }
@@ -276,7 +274,7 @@ export class BackendService {
         ? data.map((item) => ClassInstance.fromJS(item) as ClassInstance)
         : [];
     } catch (error) {
-      log(`Error deleting bendpoint: ${error}`, "error");
+      logger.error(`Error deleting bendpoint: ${error}`);
       return [];
     }
   }
@@ -297,7 +295,7 @@ export class BackendService {
       if (!response.ok) throw new Error(`Failed to get files (${response.status})`);
       return await response.json();
     } catch (error) {
-      log(`Error getting files: ${error}`, "error");
+      logger.error(`Error getting files: ${error}`);
       return [];
     }
   }
@@ -313,7 +311,7 @@ export class BackendService {
       const blob = await response.blob();
       return new globalThis.File([blob], uuid, { type: blob.type });
     } catch (error) {
-      log(`Error getting file: ${error}`, "error");
+      logger.error(`Error getting file: ${error}`);
     }
   }
 
@@ -344,7 +342,7 @@ export class BackendService {
       if (!response.ok) throw new Error(`Failed to post file (${response.status})`);
       return await response.json();
     } catch (error) {
-      log(`Error posting file: ${error}`, "error");
+      logger.error(`Error posting file: ${error}`);
     }
   }
 
@@ -382,7 +380,7 @@ export class BackendService {
       if (!response.ok) throw new Error(`Failed to patch file (${response.status})`);
       return await response.json();
     } catch (error) {
-      log(`Error patching file: ${error}`, "error");
+      logger.error(`Error patching file: ${error}`);
     }
   }
 
@@ -395,7 +393,7 @@ export class BackendService {
       });
       if (!response.ok) throw new Error(`Failed to delete file (${response.status})`);
     } catch (error) {
-      log(`Error deleting file: ${error}`, "error");
+      logger.error(`Error deleting file: ${error}`);
     }
   }
 
@@ -412,7 +410,7 @@ export class BackendService {
       const text = await response.text();
       return text === "" ? [] : (JSON.parse(text) as AccessEntry[]);
     } catch (error) {
-      log(`Error getting access list: ${error}`, "error");
+      logger.error(`Error getting access list: ${error}`);
       return [];
     }
   }
@@ -432,7 +430,7 @@ export class BackendService {
         ? { level: null }
         : (JSON.parse(text) as { level: "read" | "edit" | "delete" | null });
     } catch (error) {
-      log(`Error getting access level: ${error}`, "error");
+      logger.error(`Error getting access level: ${error}`);
       return { level: null };
     }
   }
@@ -449,8 +447,8 @@ export class BackendService {
       `instances/sceneInstances/${encodeURIComponent(sceneInstanceUuid)}/access`,
       { method: "POST", headers: authHeaders(), body: JSON.stringify(body) },
     );
-    // No log(..., 'error') here: throwing hands the failure to the caller, which
-    // renders its own message. Logging would ALSO pop the error snackbar (logStore),
+    // No logger.error here: throwing hands the failure to the caller, which
+    // renders its own message. logger.error would ALSO pop the error snackbar,
     // and a 409 "last delete owner" is an expected outcome, not an app-level error.
     if (!response.ok) throw new ApiError(`Failed to grant access (${response.status})`, response.status);
     return (await response.json()) as AccessEntry;

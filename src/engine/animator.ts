@@ -121,15 +121,21 @@ import { describeError } from "@/resources/util/describe-error";
           }
         }
 
-        //check if the position of an object has changed
-        //if yes, update positions
-        //this is a performance optimization
-        // text included
-        //we look also at the state.activeStateLine to fire the function, if there is a line in the making
+        // Rotations (quaternion components) and scales live in a small numeric range
+        // (≈ -1..1), so the coarse position tolerance would miss real changes. Use a
+        // tight tolerance so gradual rotations/scales are detected and propagated.
+        const positionsChanged = !this.arraysMatch(tempAllPositions, this.globalObjectInstance.allPositions);
+        const rotationsChanged = !this.arraysMatch(tempAllRotations, this.globalObjectInstance.allRotations, 1e-4);
+        const scalesChanged = !this.arraysMatch(tempAllScales, this.globalObjectInstance.allScales, 1e-4);
+
+        // Relation lines end on their objects' outlines, and moving, turning or resizing
+        // an object all change where that outline is. So any of the three re-routes the
+        // lines, whatever changed it — a drag, undo/redo, a collaborator or stored code —
+        // and none of them has to ask. `objectScaled` is left for the changes this cannot
+        // see: a redraw that gave an object a new shape, and a relation just finished.
+        // A line in the making (activeStateLine) follows the pointer on every frame.
         if (
-          (this.arraysMatch(tempAllPositions, this.globalObjectInstance.allPositions) == false ||
-            this.globalStateObject.activeStateLine ||
-            this.globalObjectInstance.objectScaled) &&
+          (positionsChanged || rotationsChanged || scalesChanged || this.globalStateObject.activeStateLine || this.globalObjectInstance.objectScaled) &&
           this.globalObjectInstance.camera == this.globalObjectInstance.normalCamera
         ) {
           // Resolve every uuid the pass will look up once, up front, instead of once per
@@ -151,14 +157,11 @@ import { describeError } from "@/resources/util/describe-error";
           await this.coordinatesUpdater.updateCoordinates2DonClassAndPortInstance();
         }
 
-        // Rotations (quaternion components) and scales live in a small numeric range
-        // (≈ -1..1), so the coarse 0.09 position tolerance would miss real changes.
-        // Use a tight tolerance so gradual rotations/scales are detected and propagated.
-        if (this.arraysMatch(tempAllRotations, this.globalObjectInstance.allRotations, 1e-4) == false) {
+        if (rotationsChanged) {
           await this.coordinatesUpdater.updateRotationOnClassAndPortInstance();
         }
 
-        if (this.arraysMatch(tempAllScales, this.globalObjectInstance.allScales, 1e-4) == false) {
+        if (scalesChanged) {
           await this.coordinatesUpdater.updateScaleOnClassAndPortInstance();
         }
 

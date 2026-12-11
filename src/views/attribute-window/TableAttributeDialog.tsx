@@ -191,7 +191,7 @@ function TableAttributeDialogView({
 
   useEffect(() => {
     if (!open) return;
-    void load().catch((err) => logger.log("table attribute load failed: " + describeError(err), "error"));
+    void load().catch((err) => logger.error("table attribute load failed: " + describeError(err)));
   }, [open, load]);
 
   // dialog-table-attribute.ts:228 — fieldChange
@@ -259,7 +259,7 @@ function TableAttributeDialogView({
 
     cell.value = next;
     void fieldChange(cell).catch((err) =>
-      logger.log("table attribute change failed: " + describeError(err), "error"),
+      logger.error("table attribute change failed: " + describeError(err)),
     );
     return true;
   }
@@ -308,7 +308,7 @@ function TableAttributeDialogView({
 
   /** Runs a row operation from a click, logging rather than dropping a failure. */
   function run(operation: Promise<void>, what: string) {
-    void operation.catch((err) => logger.log(`${what} failed: ` + describeError(err), "error"));
+    void operation.catch((err) => logger.error(`${what} failed: ` + describeError(err)));
   }
 
   const nestedAttributeInstance =

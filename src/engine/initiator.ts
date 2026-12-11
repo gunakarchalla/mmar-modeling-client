@@ -154,6 +154,14 @@ export class Initiator {
     // container exactly (the renderer is sized to it), so the events seen are the same.
     this.globalObjectInstance.renderer.domElement.addEventListener("pointermove", this.mouseObject.updateMousePos.bind(this.mouseObject), { passive: true });
 
+    // Outside SelectionMode a click is acted on when it is released, so that a drag can
+    // turn the view (see interactionHandler.onDocumentMouseDown). Bound to the canvas for
+    // the reason above, and once: unlike `pointerdown` it need not come after the
+    // transform controls' listeners, which leave clicks in those modes alone.
+    const onPointerUp = this.interactionHandler.onDocumentMouseUp.bind(this.interactionHandler);
+    this.globalObjectInstance.renderer.domElement.addEventListener("pointerup", onPointerUp);
+    this.globalObjectInstance.renderer.domElement.addEventListener("pointercancel", onPointerUp);
+
     window.addEventListener("resize", this.resize.resize.bind(this.resize));
   }
 

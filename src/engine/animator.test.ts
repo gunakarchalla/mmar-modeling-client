@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as THREE from "three";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
@@ -35,7 +35,10 @@ vi.mock("@/resources/collaboration/y-mapping", () => ({ applyLocalChangeToYDoc: 
 vi.mock("@/resources/store/logStore", () => ({ useLogStore: { getState: () => ({ log: vi.fn() }) } }));
 
 const { animator } = await import("@/engine/animator");
-const g = fakeGlobal.globalObject;
+const { coordinatesUpdater } = await import("@/engine/coordinates-updater");
+const { remoteSelectionRenderer } = await import("@/resources/collaboration/remote-selection-renderer");
+const { remoteCursorRenderer } = await import("@/resources/collaboration/remote-cursor-renderer");
+const g = fakeGlobal.globalObject as typeof fakeGlobal.globalObject & Record<string, unknown>;
 
 const CLASS_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CLASS_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -153,5 +156,84 @@ describe("Animator.setPos routing", () => {
 
     expect(line.geometry).toBe(geometry);
     expect(line.scale.toArray()).toEqual([1, 1, 1]);
+  });
+});
+
+/**
+ * When the render loop re-routes the relation lines. A line ends on its objects'
+ * outlines, and moving, turning and resizing all change where an outline is, so any of
+ * the three re-routes the lines by itself — whoever changed it, and without a flag.
+ */
+describe("Animator.animate re-routing", () => {
+  let setPos: ReturnType<typeof vi.spyOn>;
+
+  /** Draw one frame, as the renderer's animation loop does once something asks for it. */
+  async function frame() {
+    g.render = true;
+    await animator.animate();
+  }
+
+  beforeEach(async () => {
+    const camera = new THREE.PerspectiveCamera();
+    Object.assign(g, {
+      render: false,
+      runMechanism: false,
+      camera,
+      normalCamera: camera,
+      ARCamera: new THREE.PerspectiveCamera(),
+      renderer: { render: vi.fn() },
+      orbitControls: { update: vi.fn() },
+      allPositions: [],
+      allRotations: [],
+      allScales: [],
+      objectScaled: false,
+    });
+    vi.spyOn(remoteSelectionRenderer, "refreshBoxes").mockImplementation(() => undefined);
+    vi.spyOn(remoteCursorRenderer, "refreshCursors").mockImplementation(() => undefined);
+    vi.spyOn(coordinatesUpdater, "updateCoordinates2DonClassAndPortInstance").mockResolvedValue(undefined);
+    vi.spyOn(coordinatesUpdater, "updateRotationOnClassAndPortInstance").mockResolvedValue(undefined);
+    vi.spyOn(coordinatesUpdater, "updateScaleOnClassAndPortInstance").mockResolvedValue(undefined);
+    setPos = vi.spyOn(animator, "setPos").mockResolvedValue(undefined);
+
+    // The first frame takes the snapshot every later one is compared with.
+    await frame();
+    setPos.mockClear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("leaves the lines alone when nothing changed", async () => {
+    await frame();
+
+    expect(setPos).not.toHaveBeenCalled();
+  });
+
+  it("re-routes them when an object only turned", async () => {
+    meshB.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 4);
+
+    await frame();
+
+    expect(setPos).toHaveBeenCalledWith(line);
+    expect(coordinatesUpdater.updateRotationOnClassAndPortInstance).toHaveBeenCalled();
+  });
+
+  it("re-routes them when an object was only resized", async () => {
+    meshB.scale.set(2, 2, 2);
+
+    await frame();
+
+    expect(setPos).toHaveBeenCalledWith(line);
+    expect(coordinatesUpdater.updateScaleOnClassAndPortInstance).toHaveBeenCalled();
+  });
+
+  it("still re-routes them when asked to, for a change to an object's shape", async () => {
+    g.objectScaled = true;
+
+    await frame();
+
+    expect(setPos).toHaveBeenCalledWith(line);
+    expect(g.objectScaled).toBe(false);
   });
 });

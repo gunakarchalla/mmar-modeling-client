@@ -300,7 +300,7 @@ holds both data and the functions that change it.
 | Store | Written by | Holds | Read by (e.g.) |
 |---|---|---|---|
 | [authStore](src/resources/store/authStore.ts) | itself: `login` / `logout` / `restore` | `currentUser`, decoded from the JWT | AppLayout, Toolbar |
-| [logStore](src/resources/store/logStore.ts) | `logger.log()` | log entries (newest first, capped at 500) + the snackbar | LogWindow, AppSnackbar |
+| [logStore](src/resources/store/logStore.ts) | `logger.log()`, `logger.notify()`, `logger.error()` | log entries (newest first, capped at 500), and the snackbar: two separate outlets | LogWindow, AppSnackbar |
 | [uiStore](src/resources/store/uiStore.ts) | views | which dialog is open and its payload; `loading`; a mirror of `globalObject.autoSave` | every dialog, LoadingWindow, AutoSave |
 | [tabsStore](src/resources/store/tabsStore.ts) | instance-utility (open), tabActions (select / rename / close), TabBar (reorder), session-reset | `tabs[]` (name, uuid, isShared) + `selectedTab`, both in open order; `displayOrder` (uuids as the bar shows them) | TabBar, palettes, ModelTree, UserLegend |
 | [stateStore](src/resources/store/stateStore.ts) | `globalStateObject.setState` | the active interaction mode's name | StateWindow, RightNav, UserInfoDialog |
@@ -336,7 +336,7 @@ so a React effect can clean up. Channel names and payload types are declared onc
 
 - **Never subscribe with an `async` callback.** `publish()` calls each listener
   synchronously and throws away what it returns, so a rejection would vanish as an
-  unhandled rejection. Write `() => void doThing().catch((err) => logger.log(…, "error"))`.
+  unhandled rejection. Write `() => void doThing().catch((err) => logger.error(…))`.
 - Dialogs are **not** opened over the bus; `uiStore` owns dialog state.
 - The bus is also how engine modules talk "upwards" without importing modules that
   import them. `historyRecord` exists for exactly that reason ([Undo/redo](#undoredo)).
@@ -435,12 +435,19 @@ you mutate a mesh, set it (or wait up to a second for the heartbeat). Each drawn
 4. snapshots every drag object's position, quaternion and scale into flat arrays and
    compares them with the previous frame's (positions with a tolerance of 0.01,
    rotations and scales with 1e-4);
-5. if a position changed, a relation is being drawn, or `objectScaled` is set:
-   re-routes every relation line (`setPos`) and has
+5. if a position, rotation or scale changed, a relation is being drawn, or
+   `objectScaled` is set: re-routes every relation line (`setPos`) and has
    [coordinates-updater](src/engine/coordinates-updater.ts) **write the new positions
    back onto the gds instances**. Rotations and scales get the same write-back when
    their own arrays changed. Each write-back also publishes the change to collaborators
    and flags the scene dirty.
+
+   Lines end on their objects' outlines, and moving, turning and resizing all change
+   where an outline is, so any transform re-routes them, whoever made it: a drag,
+   undo/redo, a collaborator or stored code. Nothing that transforms an object has to
+   raise a flag. `objectScaled` is only for what the arrays cannot see: a redraw that
+   gave an object a new shape (vizrep-update-checker) and a relation just finished
+   (interaction-handler).
 
 Step 5 means a drag reaches the gds instance a frame *after* the mouse-up. Undo has to
 account for that ([`afterTransformSync`](#undoredo)).
@@ -456,14 +463,22 @@ route actually changed.
 
 [global-state-object.ts](src/engine/global-state-object.ts) holds the state machine and
 [interaction-handler.ts](src/engine/interaction-handler.ts) handles clicks: its
-`onDocumentMouseDown` is the canvas's `pointerdown` listener and dispatches on the mode.
+`onDocumentMouseDown` and `onDocumentMouseUp` are the canvas's `pointerdown` and
+`pointerup` listeners, and each click dispatches on the mode.
+
+**A click, not a press.** In the modes where orbit rotation is on, a drag turns the view,
+so the handler acts only once a click is released: the same pointer and button coming up
+within 5 px of the press, in the same mode. A press that travels further was a drag and
+does nothing else. A second pointer going down meanwhile (a pinch) and a cancelled
+pointer click nothing. SelectionMode, where orbit rotation is off and the gizmo owns the
+drag, acts on the press.
 
 | # | `stateNames[n]` | A click on the canvas… | Gizmo | Orbit rotate | Cursor |
 |---|---|---|---|---|---|
 | 0 | `SelectionMode (drag)` | picks an object: attaches the transform gizmo (left = translate, right = scale, middle = rotate in 3D) and shows its attributes. Empty space → ViewMode. | on | off | grab |
 | 1 | `ViewMode` | moves the camera only; clicking an object switches to SelectionMode and picks it | off | on | pointer |
 | 2 | `DrawingMode (insert)` | drops an instance of the armed palette class at the plane hit (rounded to 0.1), with its ports and attributes | off | on | copy |
-| 3 | `DrawingModeRelationClass (line)` | the first click on an object starts a relation; clicks on empty space add bendpoints; a click on a second object closes it (a click back on the first is refused without a bendpoint between, as that line has nowhere to go); right-click abandons it | off | on | copy |
+| 3 | `DrawingModeRelationClass (line)` | the first click on an object starts a relation; clicks on empty space add bendpoints (for a relation class without a bendpoint class they only say to click an object); a click on a second object closes it (a click back on the first is refused without a bendpoint between, as that line has nowhere to go); right-click abandons it | off | on | copy |
 | 4 | `SimulationMode` | runs the clicked *button* object's simulation code | off | on | help |
 
 The engine boots in SelectionMode, and a right-click generally drops back to ViewMode.
@@ -485,8 +500,7 @@ The engine boots in SelectionMode, and a right-click generally drops back to Vie
   [consistency-checker.ts](src/engine/consistency-checker.ts): the picked class or port
   must be listed on the role for that end, and one more role instance must still fit
   the reference's min/max. A refusal shows the "not allowed" snackbar.
-- `onDocumentMouseDown` runs inside the [draw lane](#the-draw-lane), one click at a
-  time.
+- Each click runs inside the [draw lane](#the-draw-lane), one at a time.
 
 Keyboard shortcuts live in
 [useKeyboardShortcuts.ts](src/views/hooks/useKeyboardShortcuts.ts): Delete, arrow-key
@@ -503,6 +517,15 @@ nudges of ±0.1, Ctrl+S, and undo/redo.
 Delete used to act on `current_class_instance`, which named whatever had been drawn
 last. It fired on a box just dropped in drawing mode, or on something a collaborator's
 change had redrawn. The class comments tell that story; don't reintroduce it.
+
+A deletion lets go of the selection only when it takes the selected instance (a
+selected port counts as part of its class). It then clears all three, gizmo and
+attribute window included, as a collaborator's deletion of the selected instance does.
+The deletion paths serve undo, redo, the right-click that abandons a relation being
+drawn, and stored code (`deleteInstanceByUUID`), not only the Delete key. So an
+unrelated selection survives a deletion, and so does a relation being drawn
+(`activeStateLine`). See `releaseIfDeleted` in
+[deletion-handler.ts](src/engine/deletion-handler.ts).
 
 Selecting also publishes `selection: { uuid }` over the active tab's awareness, so
 collaborators draw a box around the same object; `removeObject()` publishes `null`.
@@ -521,6 +544,10 @@ stored in the database. Drawing an instance means:
 2. `graphicContext.runVizRepFunction(fn)` calls it with the
    [`GraphicContext`](src/engine/graphic-context.ts) as `gc`. The stored code calls
    `gc.graphic_cube(…)`, `gc.graphic_text(…)`, `gc.graphic_gltf(…)`,
+   `gc.graphic_mesh(…)` (any geometry built with `gc.THREE`, the three.js library itself),
+   the ready-made shapes built on it (`graphic_circle`, `graphic_ring`, `graphic_cone`,
+   `graphic_rounded_rect`, `graphic_shape`, `graphic_polyline`, `graphic_torus`; with
+   outlines, dashes and depth as style settings),
    `gc.rel_graphic_line(…)`, `gc.setVariable(…)`, and reads model values through the
    expression API in [expression-utility.ts](src/resources/services/expression-utility.ts)
    (`attrval`, `attrvalByName`, the relation walkers…).
@@ -536,8 +563,29 @@ loop while `runMechanism` is set; `mechanism-utility`), **procedures** (the Algo
 dialog; `procedure-utility`) and **simulations** (button objects clicked in
 SimulationMode; `simulation-utility`).
 
-A procedure's only reach into the app is that API, so three calls exist just for it:
-`log` writes to the log window, `loadAllSceneInstances` fills the lazy scene tree so a
+Stored code places objects through three setters, `setPositionByInstanceUUID`,
+`setRotationByInstanceUUID` (a quaternion, like `rotation`) and `setScaleByInstanceUUID`,
+plus `setRotationInDegreesByInstanceUUID` for angles about x, y and z ("XYZ" order).
+They set the drawn object of a class or port instance of the open scene and leave the
+rest to the render loop, which stores, syncs and saves the change and re-routes the
+lines. They check nothing about drags and record no undo step: when to move an object is
+the metamodel's decision, made with `getTransformState(uuid)`, which says whether anyone
+is moving, turning or resizing it right now. That reads the gizmo and the XR hands live
+and, in a shared scene, what peers announce in their awareness state (`transforms`), set
+on every drag start and end ([transform-state.ts](src/engine/transform-state.ts)). Every
+path that scales an object, drawing included, keeps its labels and buttons at their size
+by one rule in [object-scale.ts](src/resources/util/object-scale.ts).
+
+`deleteInstanceByUUID(uuid)` deletes a class or relation instance of the open scene
+through the Delete key's own `deletionHandler` cascade, and records one undo step as
+`onPressDelete` does. It answers `false` and deletes nothing in a shared scene the user
+may only read (offline included). Like the setters it checks nothing else: when to
+delete is the caller's decision. The selection, and a relation the user is drawing, are
+left alone unless they belong to what is deleted ([Selection](#selection-three-things-that-sound-alike)).
+
+A procedure's only reach into the app is that API, so these calls exist for it:
+`log` writes to the log window and `notify` shows the snackbar, each only that (stored
+code that wants both calls both), `loadAllSceneInstances` fills the lazy scene tree so a
 reference into another scene can be followed, and `getInstanceByUUID` reads an instance that
 no relation leads to. AlgorithmDialog marks the scene dirty after a run, because a procedure
 writes straight onto the gds objects, which flags nothing.
@@ -659,7 +707,7 @@ example).
   (`new ClassInstance(…)`) in y-mapping.
 - `geometry` is typed `Function` in gds but holds a **string** at runtime. Read it with
   `.toString()` and cast when writing. Don't "fix" gds; the server shares it.
-- **Errors:** most backend-service methods log the failure (which raises the snackbar)
+- **Errors:** most backend-service methods report the failure with `logger.error`
   and resolve to `undefined` or `[]`. The exceptions throw an `ApiError` carrying the
   status, because their callers branch on it: the scene PATCH (403) and the three
   share-dialog endpoints (404 / 409).
@@ -1145,13 +1193,21 @@ is in a plain module, [simulationModel.ts](src/views/simulation-window/simulatio
 
 ### [LogWindow.tsx](src/views/log-window/LogWindow.tsx) and the snackbar
 
-Everything outside React logs through
-[`logger.log(value, status)`](src/resources/services/logger.ts), which prepends to
-`logStore`. The **status is a Material Icons ligature name**: LogWindow renders it with
-`<Icon>{entry.status}</Icon>`. The conventions are `"info"`, `"done"`, `"close"` (used
-for detail lines) and `"error"`. Only `"error"` also raises the
-[snackbar](src/views/common/AppSnackbar.tsx), so reserve it for things the user must
-see.
+`logStore` has two separate outlets, and neither feeds the other. Everything outside
+React reaches them through [`logger`](src/resources/services/logger.ts):
+
+- `logger.log(value, status)` prepends a line to the log window, nothing else. The
+  **status is a Material Icons ligature name**: LogWindow renders it with
+  `<Icon>{entry.status}</Icon>`. The conventions are `"info"`, `"done"`, `"close"` (used
+  for detail lines) and `"error"`.
+- `logger.notify(message, severity)` opens the
+  [snackbar](src/views/common/AppSnackbar.tsx), nothing else. The severity is MUI's:
+  `"error"`, `"warning"`, `"info"` or `"success"`. There is one snackbar, so a new
+  message replaces the one showing.
+- `logger.error(message)` is both, for a failure the user must see: an `"error"` line
+  and the error snackbar. Reserve it for that.
+
+Stored code gets the same two outlets as `expression.log` and `expression.notify`.
 
 ### The dialogs
 
@@ -1193,8 +1249,9 @@ allocated per ray.
 
 **3. Throttle anything a drag can trigger.** Transform write-backs log at most once per
 instance per 500 ms; unthrottled, a two-second drag re-rendered the log panel over a
-hundred times. Cursor broadcasts go out at most every 33 ms. The gizmo's `change` event
-sets `objectScaled` (which re-routes every line) only during a real drag.
+hundred times. Cursor broadcasts go out at most every 33 ms. The gizmo's `change` event,
+which three fires for far more than a drag (hovering an axis, switching mode), raises no
+flag: lines re-route only when an object actually moved, turned or was resized.
 
 **4. Bursts become one render.** `logStore` caps at 500 entries and gives each an `id`.
 LogWindow reads it through `useThrottledLogArray`, which coalesces a burst of log calls

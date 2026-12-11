@@ -9,7 +9,7 @@ import { logger } from "@/resources/services/logger";
 // collaboration through. This module is part of the engine's import graph, so the import
 // guarantees the reference is wired at engine load. Nothing here uses the service value.
 import "@/resources/collaboration/shared-doc-service";
-import { publishLocalChange } from "@/resources/collaboration/local-change-publisher";
+import { isActiveTabShared, markActiveSceneDirty, publishLocalChange } from "@/resources/collaboration/local-change-publisher";
 import type { LocalChangeType } from "@/resources/collaboration/y-mapping";
 
 /**
@@ -87,11 +87,17 @@ export class CoordinatesUpdater {
     }
   }
 
-  /** Send one transform delta to collaborators and mark the scene dirty for auto-save. */
+  /**
+   * Send one transform delta to collaborators, and mark the scene dirty for auto-save.
+   *
+   * On a solo tab there is nobody to send it to, but the write-back still has to be saved.
+   * The dirty flag used to be raised only when the delta was published, so on a solo tab
+   * a move, rotation or resize was never auto-saved and was gone after a reload. On a
+   * shared tab, a delta that is not published is a peer's change being applied: the peer
+   * who made it saves it.
+   */
   private syncToYDoc(change: LocalChangeType): void {
-    if (publishLocalChange(change)) {
-      this.globalObjectInstance.doSceneInstancePatchLocal = true;
-    }
+    if (publishLocalChange(change) || !isActiveTabShared()) markActiveSceneDirty();
   }
 
   /**

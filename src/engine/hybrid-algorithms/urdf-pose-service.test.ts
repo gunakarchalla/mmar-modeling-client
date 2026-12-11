@@ -31,7 +31,7 @@ vi.mock("@/engine/global-definition", () => fakeGlobal);
 
 const utils = vi.hoisted(() => ({
   metaUtility: { getMetaAttribute: vi.fn(async (_uuid: string): Promise<{ name: string } | undefined> => undefined) },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/resources/services/meta-utility", () => ({ metaUtility: utils.metaUtility }));
 vi.mock("@/resources/services/logger", () => ({ logger: utils.logger }));

@@ -89,7 +89,7 @@ export default function ImportModelDialog() {
       </DialogContent>
       <DialogActions>
         <Button
-          onClick={() => void loadLocal().catch((err) => logger.log(describeError(err), "error"))}
+          onClick={() => void loadLocal().catch((err) => logger.error(describeError(err)))}
           disabled={files.length === 0}
         >
           Load local

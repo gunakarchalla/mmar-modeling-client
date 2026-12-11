@@ -53,11 +53,11 @@ export default function Toolbar() {
   }
 
   function onUndo() {
-    void historyService.undo().catch((err) => logger.log(`Undo failed: ${describeError(err)}`, "error"));
+    void historyService.undo().catch((err) => logger.error(`Undo failed: ${describeError(err)}`));
   }
 
   function onRedo() {
-    void historyService.redo().catch((err) => logger.log(`Redo failed: ${describeError(err)}`, "error"));
+    void historyService.redo().catch((err) => logger.error(`Redo failed: ${describeError(err)}`));
   }
 
   return (

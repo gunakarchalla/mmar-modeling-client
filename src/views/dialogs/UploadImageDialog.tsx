@@ -77,7 +77,7 @@ export default function UploadImageDialog() {
         <Button
           disabled={!file}
           onClick={() =>
-            void load().catch((err) => logger.log("Image upload failed: " + describeError(err), "error"))
+            void load().catch((err) => logger.error("Image upload failed: " + describeError(err)))
           }
         >
           Load

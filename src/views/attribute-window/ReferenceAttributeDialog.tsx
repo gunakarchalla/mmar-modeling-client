@@ -145,7 +145,7 @@ export default function ReferenceAttributeDialog({ onChanged }: ReferenceAttribu
     const sub = eventBus.subscribe("openReferenceDialog", (payload) => {
       void load(payload).catch((err) => {
         setIsLoading(false);
-        logger.log("reference dialog failed to load: " + describeError(err), "error");
+        logger.error("reference dialog failed to load: " + describeError(err));
       });
     });
     return () => sub.dispose();
@@ -392,9 +392,8 @@ function standardNameAttribute(classInstance: ClassInstance): AttributeInstance 
  * `metaName` is the element's class, relationclass or port (its instance's `name`).
  */
 function reportMissingStandardName(kind: "class" | "relationclass" | "port", metaName: string | undefined): void {
-  logger.log(
+  logger.error(
     `The ${kind} "${metaName ?? "?"}" does not use the standard Name attribute, so its instances have no name to show.`,
-    "error",
   );
 }
 

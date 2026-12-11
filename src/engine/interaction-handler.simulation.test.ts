@@ -41,7 +41,7 @@ const mocks = vi.hoisted(() => ({
   },
   simulationUtility: { runSimulationFunction: vi.fn(async () => undefined) },
   instanceUtility: { getAnyInstance: vi.fn(async (_uuid: string): Promise<unknown> => undefined) },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/engine/global-state-object", () => ({ globalStateObject: mocks.globalStateObject }));
 vi.mock("@/resources/services/simulation-utility", () => ({ simulationUtility: mocks.simulationUtility }));

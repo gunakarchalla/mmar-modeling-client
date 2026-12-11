@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
   buildSimulationState: vi.fn(async () => ({ isRoboticSystemSceneType: false, jointControls: [] as JointControl[] })),
   applyJointValue: vi.fn(async (_ctrl: JointControl, raw: unknown) => Number(raw)),
   instanceUtility: { getTabContextSceneInstance: vi.fn(async (): Promise<{ uuid: string } | undefined> => undefined) },
-  logger: { log: vi.fn() },
+  logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/views/simulation-window/simulationModel", () => ({
   buildSimulationState: mocks.buildSimulationState,

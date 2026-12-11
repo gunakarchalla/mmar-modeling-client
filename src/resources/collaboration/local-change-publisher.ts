@@ -20,7 +20,7 @@ function activeSession() {
 }
 
 /** True when the active tab is collaborative. */
-function isActiveTabShared(): boolean {
+export function isActiveTabShared(): boolean {
   return activeSession() !== null;
 }
 

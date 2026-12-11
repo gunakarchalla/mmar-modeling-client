@@ -194,7 +194,7 @@ export default function ModelTree({ active = true }: { active?: boolean }) {
     debounceRef.current = setTimeout(() => {
       debounceRef.current = null;
       void rebuild().catch((err) =>
-        logger.log(`ModelTree rebuild failed: ${describeError(err)}`, "error"),
+        logger.error(`ModelTree rebuild failed: ${describeError(err)}`),
       );
     }, 50);
   }, [rebuild]);
@@ -268,7 +268,7 @@ export default function ModelTree({ active = true }: { active?: boolean }) {
   const selectRow = useCallback((uuid: string) => {
     void interactionHandler
       .selectInstanceByUuid(uuid, { focusCamera: true })
-      .catch((err) => logger.log(`ModelTree select failed: ${describeError(err)}`, "error"));
+      .catch((err) => logger.error(`ModelTree select failed: ${describeError(err)}`));
   }, []);
 
   if (!hasScene) {

@@ -103,6 +103,37 @@ describe("onTransformControlsMouseUp", () => {
     expect(recorded[0].label).toBe("scale");
     expect(fakeGlobalObject.render).toBe(true);
   });
+
+  // The gizmo used to walk the whole tree, so a resized class shrank or grew its ports
+  // and gave their labels the inverse of the CLASS's scale. Now it follows the rule
+  // drawing uses: ports keep their own scale.
+  it("leaves the class's ports, and their labels, to the port's own scale", async () => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+    Object.defineProperty(mesh, "uuid", { value: "ci-scaled" });
+    mesh.scale.set(2, 2, 2);
+    const label = new THREE.Object3D();
+    const port = new THREE.Object3D();
+    port.uuid = "port-1";
+    port.scale.set(3, 3, 3);
+    const portLabel = new THREE.Object3D();
+    portLabel.scale.set(0.5, 0.5, 0.5);
+    port.add(portLabel);
+    mesh.add(label, port);
+    vi.mocked(instanceUtility.getTabContextSceneInstance).mockResolvedValue(
+      SceneInstance.fromJS({
+        uuid: "s-1",
+        class_instances: [{ uuid: "ci-scaled", uuid_class: "class-1", custom_variables: {}, attribute_instance: [], port_instance: [{ uuid: "port-1" }] }],
+        relationclasses_instances: [],
+      }) as SceneInstance,
+    );
+    fakeGlobalObject.transformControls = fakeControls(mesh, "scale");
+
+    await transformControlsEvents.onTransformControlsMouseUp();
+
+    expect(label.scale.x).toBeCloseTo(0.5);
+    expect(port.scale.toArray()).toEqual([3, 3, 3]);
+    expect(portLabel.scale.toArray()).toEqual([0.5, 0.5, 0.5]);
+  });
 });
 
 /**

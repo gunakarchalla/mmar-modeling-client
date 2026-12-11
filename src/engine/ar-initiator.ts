@@ -7,6 +7,7 @@ import { TextGeometry } from "three/examples/jsm/geometries/TextGeometry.js";
 import { globalObject } from "@/engine/global-definition";
 import { animator } from "@/engine/animator";
 import { logger } from "@/resources/services/logger";
+import { announceLocalTransforms } from "@/engine/transform-state";
 
 /**
  * WebXR (AR / VR) support: session lifecycle, hand and controller models, grabbing
@@ -84,6 +85,8 @@ export class ArInitiator {
     this.logger.log("normal camera active", "info");
 
     this.removeWorldOriginMarker();
+    // Nothing is held in a hand any more.
+    announceLocalTransforms();
   }
 
   /** Build the controller and hand models and wire pinch-to-grab on both hands. */
@@ -145,6 +148,8 @@ export class ArInitiator {
     controller.userData.objectParent = object.parent;
     controller.attach(object);
     controller.userData.selected = object;
+    // A held object is being moved and turned: tell collaborators (transform-state).
+    announceLocalTransforms();
   }
 
   /** Pinch end: detach the held object from the hand and re-attach it to its parent. */
@@ -160,6 +165,7 @@ export class ArInitiator {
     controller.userData.objectParent?.attach(object);
     controller.userData.objectParent = undefined;
     controller.userData.selected = undefined;
+    announceLocalTransforms();
   }
 
   /** The controller belonging to the hand that raised a pinch event. */

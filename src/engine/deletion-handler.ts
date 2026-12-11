@@ -10,6 +10,7 @@ import { backendService } from "@/resources/services/backend-service";
 import { eventBus } from "@/resources/services/event-bus";
 import { removeReferencesTo } from "@/resources/services/reference-cleanup";
 import { publishLocalChange } from "@/resources/collaboration/local-change-publisher";
+import { useSelectionStore } from "@/resources/store/selectionStore";
 
 /**
  * Deletes instances and everything that hangs off them.
@@ -22,6 +23,9 @@ import { publishLocalChange } from "@/resources/collaboration/local-change-publi
  *
  * Each deletion removes the instance from the gds scene, from the THREE scene, from the
  * database (when auto-save is on), and announces it to peers and to the rest of the app.
+ * It lets go of the selection and of a relation being drawn only when they belong to
+ * what it deletes (`releaseIfDeleted`): these paths serve undo, redo and stored code
+ * too, not only the Delete key.
  *
  * Every removal from a gds collection goes through `removeInstance`, by uuid, at the
  * moment of the removal. An index taken before the cascade cannot be trusted: the
@@ -112,15 +116,15 @@ import { publishLocalChange } from "@/resources/collaboration/local-change-publi
     // Propagate deletion to peers before removing from the THREE scene.
     publishLocalChange({ type: "remove_class_instance", classInstanceUuid: classInstance.uuid });
 
+    // Its ports go with it, so a selected port counts as part of it.
+    this.releaseIfDeleted([classInstance.uuid, ...(classInstance.port_instance ?? []).map((port) => port.uuid)]);
+
     const object = this.globalObjectInstance.scene.getObjectByProperty("uuid", classInstance.uuid);
 
     await this.gc.deleteObject(object as unknown as THREE.Mesh);
 
     //push to log file
     this.logger.log("Class Instance " + classInstance.name + " deleted", "done");
-
-    this.globalSelectedObject.removeSelectionBoxHelper();
-    this.globalSelectedObject.removeObject();
 
     let classInstanceIsBendpoint = false;
     //if the classInstance is a single bendpoint only we have to remove it from all relationclassInstances
@@ -158,7 +162,7 @@ import { publishLocalChange } from "@/resources/collaboration/local-change-publi
           this.logger.log(`ClassInstance with uuid ${classInstance.uuid} deleted from DB`, "info");
         }
       } catch (error) {
-        this.logger.log(`Error deleting ClassInstance with uuid ${classInstance.uuid}: ${error}`, "error");
+        this.logger.error(`Error deleting ClassInstance with uuid ${classInstance.uuid}: ${error}`);
       }
     }
     this.globalObjectInstance.doSceneInstancePatch = true;
@@ -213,14 +217,15 @@ import { publishLocalChange } from "@/resources/collaboration/local-change-publi
     // Propagate deletion to peers.
     publishLocalChange({ type: "remove_relation_class_instance", relationClassInstanceUuid: relationclassInstance.uuid });
 
+    // Its line is the active line while it is being drawn or is selected.
+    this.releaseIfDeleted([relationclassInstance.uuid]);
+
     const object = this.globalObjectInstance.scene.getObjectByProperty("uuid", relationclassInstance.uuid);
 
     //push to log file
     this.logger.log("Relationclass Instance " + (object?.name ?? relationclassInstance.name) + " deleted from THREE scene", "done");
 
     await this.gc.deleteObject(object as unknown as THREE.Mesh);
-    //remove active state line
-    this.globalStateObject.activeStateLine = undefined;
 
     //delete all bendpoints
     let listToDelete: { UUID: UUID; Point: THREE.Vector3 }[] = relationclassInstance.line_points as { UUID: UUID; Point: THREE.Vector3 }[];
@@ -239,10 +244,6 @@ import { publishLocalChange } from "@/resources/collaboration/local-change-publi
       this.globalObjectInstance.updateLinesArray.splice(lineIndex, 1);
     }
 
-    //this.globalStateObject.setState(0);
-    this.globalSelectedObject.removeObject();
-    this.globalSelectedObject.removeSelectionBoxHelper();
-
     //delete all relationattributes of the classInstance
     for (const attributeInstance of relationclassInstance.attribute_instance) {
       await this.deleteAttributeInstance(attributeInstance);
@@ -254,7 +255,7 @@ import { publishLocalChange } from "@/resources/collaboration/local-change-publi
         await removeReferencesTo(await this.fetchHelper.relationClassesInstancesAllDELETE2(relationclassInstance.uuid));
         this.logger.log(`RelationclassInstance with uuid ${relationclassInstance.uuid} deleted from DB`, "info");
       } catch (error) {
-        this.logger.log(`Error deleting RelationclassInstance with uuid ${relationclassInstance.uuid}: ${error}`, "error");
+        this.logger.error(`Error deleting RelationclassInstance with uuid ${relationclassInstance.uuid}: ${error}`);
       }
     }
     // !!! the api deletion strategy is not bullet proof. Thus, we patch the local sceneInstance again
@@ -356,6 +357,49 @@ import { publishLocalChange } from "@/resources/collaboration/local-change-publi
     if (index == -1) return false;
     collection.splice(index, 1);
     return true;
+  }
+
+  /**
+   * Let go of what refers to an instance being deleted, and of nothing else: the active
+   * line (a relation being drawn, or the selected one), the engine's "instance in
+   * context" pointers, and the selection. `uuids` are the instance's own uuid and those
+   * of what goes with it.
+   *
+   * The Delete key deletes what is selected and resets the mode afterwards, so clearing
+   * all of these on every deletion did no harm there. But undo, redo, the right-click
+   * that abandons a relation being drawn and stored code (`deleteInstanceByUUID`) use the
+   * same paths, and for them it took an unrelated selection from the user and stranded a
+   * relation they were drawing.
+   *
+   * A selection that goes is cleared completely, gizmo and attribute window included, as
+   * when a collaborator deletes the selected instance (shared-doc-service). Clearing only
+   * the engine's side left the gizmo on an object that had left the scene. Called before
+   * the object leaves the scene graph, so the gizmo is detached first.
+   */
+  private releaseIfDeleted(uuids: UUID[]): void {
+    const deleted = new Set<string>(uuids);
+    const named = (uuid: string | null | undefined) => uuid != null && deleted.has(uuid);
+
+    if (named(this.globalStateObject.activeStateLine?.uuid)) {
+      this.globalStateObject.activeStateLine = undefined;
+    }
+    if (named(this.globalObjectInstance.current_class_instance?.uuid)) {
+      this.globalObjectInstance.current_class_instance = undefined as unknown as ClassInstance;
+    }
+    if (named(this.globalObjectInstance.current_port_instance?.uuid)) {
+      this.globalObjectInstance.current_port_instance = undefined as unknown as PortInstance;
+    }
+
+    const selected =
+      named(this.globalSelectedObject.object?.uuid) ||
+      named(this.globalSelectedObject.getSelectedInstance()?.uuid) ||
+      named(useSelectionStore.getState().selectedInstanceUuid);
+    if (!selected) return;
+
+    this.globalObjectInstance.transformControls?.detach();
+    this.globalSelectedObject.removeObject();
+    useSelectionStore.getState().clearSelection();
+    this.eventAggregator.publish("removeAttributeGui");
   }
 
   async deleteConnectedPortInstances(classInstance: ClassInstance) {

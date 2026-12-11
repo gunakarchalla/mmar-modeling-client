@@ -22,6 +22,8 @@ const fakeGlobalObject = vi.hoisted(() => ({
 
 vi.mock("@/engine/global-definition", () => ({ globalObject: fakeGlobalObject }));
 vi.mock("@/engine/transform-control-events", () => ({ transformControlsEvents: { onTransformControlsPropertyChange: vi.fn(), onTransformControlsMouseUp: vi.fn() } }));
+const transformState = vi.hoisted(() => ({ announceLocalTransforms: vi.fn() }));
+vi.mock("@/engine/transform-state", () => transformState);
 
 import { sceneInitiator } from "./scene-initiator";
 
@@ -33,6 +35,20 @@ beforeEach(() => {
 });
 
 describe("initTransformControls", () => {
+  // Collaborators learn what we are transforming from these announcements, which is what
+  // their getTransformState reads (transform-state).
+  it("announces when a drag starts and ends, and once for the drag the old controls held", async () => {
+    transformState.announceLocalTransforms.mockClear();
+    await sceneInitiator.initTransformControls();
+    expect(transformState.announceLocalTransforms).toHaveBeenCalledTimes(1);
+
+    const controls = fakeGlobalObject.transformControls;
+    controls.dragging = true;
+    controls.dragging = false;
+
+    expect(transformState.announceLocalTransforms).toHaveBeenCalledTimes(3);
+  });
+
   it("builds controls and adds their helper to the scene", async () => {
     await sceneInitiator.initTransformControls();
 

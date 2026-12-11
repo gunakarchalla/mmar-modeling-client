@@ -5,6 +5,7 @@
 // actual record -> diff -> apply -> broadcast path. gds objects are revived through
 // `X.fromJS` (the P3 class-transformer rule) so `instanceof` survives an in-place undo.
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import * as THREE from "three";
 import { AttributeInstance, ClassInstance, RelationclassInstance, SceneInstance, remove_table_row } from "@gds";
 
 const mocks = vi.hoisted(() => ({
@@ -222,6 +223,24 @@ describe("undo and redo", () => {
 
     expect(object.position.set).toHaveBeenCalledWith(0, 0, 0);
     expect(mocks.globalObject.render).toBe(true);
+  });
+
+  // Undo used to set the object's scale alone, leaving its labels stretched (or shrunk)
+  // with it until the next redraw.
+  it("restores a resize and keeps the labels at their size", async () => {
+    const scene = openScene([{ ...makeClassInstance("a"), custom_variables: { scale: { x: 2, y: 2, z: 2 } } }]);
+    const object = new THREE.Object3D();
+    object.uuid = "a";
+    const label = new THREE.Object3D();
+    object.add(label);
+    mocks.globalObject.scene.getObjectByProperty.mockReturnValue(object);
+    (findClass(scene, "a").custom_variables as Record<string, unknown>).scale = { x: 4, y: 4, z: 4 };
+    historyService.record("scale a");
+
+    await historyService.undo();
+
+    expect(object.scale.toArray()).toEqual([2, 2, 2]);
+    expect(label.scale.toArray()).toEqual([0.5, 0.5, 0.5]);
   });
 
   it("redoes the step it just undid", async () => {
