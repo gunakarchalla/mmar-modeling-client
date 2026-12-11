@@ -1,7 +1,7 @@
 // Central runtime configuration. All services must import from here
 // (never read process.env / import.meta.env directly elsewhere).
 //
-// WORKAROUND — LAN collaboration testing, no reverse proxy.
+// WORKAROUND — LAN collaboration testing and sharing through a tunnel.
 //
 // The backends are addressed as ABSOLUTE URLs on their own published ports, with
 // the HOST derived from the page's own host at runtime. `.env` names localhost
@@ -10,20 +10,22 @@
 // would go to THAT device. Swapping in `location.hostname` makes the app work
 // from any device on the network with no per-network configuration.
 //
-// LIMITATION — THIS IS HTTP-ONLY, BY CONSTRUCTION.
-// Only the hostname is swapped; the scheme is deliberately left alone. On an
-// https:// page these stay http:// / ws://, which browsers hard-block as mixed
-// content. Deriving the scheme instead would not help: neither mmar-server nor
-// mmar-sync-server terminates TLS, so https://<host>:8000 would just fail the
-// handshake. There is no single place to terminate TLS while the clients and
-// backends live on separate ports — that is what a reverse proxy in front of all
-// of them is for. Serve this over plain HTTP on a trusted LAN.
+// HTTPS PAGES GO THROUGH THE DEV SERVER'S PROXY.
+// Swapping only the hostname cannot work on an https:// page: http:// and ws://
+// calls from it are hard-blocked as mixed content, and neither mmar-server nor
+// mmar-sync-server terminates TLS, so https://<host>:8000 would fail the
+// handshake. An https page is what a Cloudflare tunnel in front of the dev server
+// serves (https://<random>.trycloudflare.com), and the tunnel terminates TLS but
+// carries only the one port. So on an https page the backends are reached on the
+// page's own origin, under API_PROXY_PATH / SYNC_PROXY_PATH, which the dev server
+// forwards to them (`server.proxy` in vite.config.ts).
 //
 // Vite inlines VITE_API_URL / VITE_SYNC_URL when the dev server starts (or at
 // build time), so a change to .env needs a restart, not just a reload. The dev
 // server already listens on all interfaces (`server.host: true` in
 // vite.config.ts) and Vite accepts any IP address as a Host header, so no extra
-// host allow-listing is needed to open it from another device by IP.
+// host allow-listing is needed to open it from another device by IP. A tunnel
+// hostname does need it (`server.allowedHosts`).
 
 /**
  * Hosts that can only ever mean "the machine running the browser". A backend URL
@@ -32,14 +34,33 @@
 const LOCAL_ONLY_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"];
 
 /**
+ * Where the dev server forwards each backend on the page's own origin. Keep these
+ * in step with `backendProxy` in vite.config.ts.
+ */
+export const API_PROXY_PATH = "/api";
+export const SYNC_PROXY_PATH = "/sync";
+
+/** The parts of `window.location` the resolution needs. */
+export interface PageLocation {
+  protocol: string;
+  host: string;
+  hostname: string;
+}
+
+/**
  * Point a configured backend URL at the host the page was actually served from.
  *
- * Scheme, port and path are preserved — only the hostname changes — so the
- * path survives the rewrite. A value naming a real host is honoured verbatim, so
- * pointing at a remote backend still works.
+ * Over plain HTTP only the hostname changes; scheme, port and path are preserved.
+ * On an https page the URL becomes `proxyPath` on the page's own origin, with
+ * https: for REST and wss: for a WebSocket. A value naming a real host is honoured
+ * verbatim, so pointing at a remote backend still works.
  */
-export function resolveBackendUrl(configured: string, pageHost: string | undefined): string {
-  if (pageHost === undefined) return configured;
+export function resolveBackendUrl(
+  configured: string,
+  page: PageLocation | undefined,
+  proxyPath: string,
+): string {
+  if (page === undefined) return configured;
 
   let url: URL;
   try {
@@ -48,30 +69,37 @@ export function resolveBackendUrl(configured: string, pageHost: string | undefin
     return configured;
   }
 
-  if (!LOCAL_ONLY_HOSTS.includes(url.hostname) || LOCAL_ONLY_HOSTS.includes(pageHost)) {
+  if (!LOCAL_ONLY_HOSTS.includes(url.hostname) || LOCAL_ONLY_HOSTS.includes(page.hostname)) {
     return configured;
   }
 
-  url.hostname = pageHost;
+  if (page.protocol === "https:") {
+    const isSocket = url.protocol === "ws:" || url.protocol === "wss:";
+    return `${isSocket ? "wss:" : "https:"}//${page.host}${proxyPath}`;
+  }
+
+  url.hostname = page.hostname;
   // URL.toString() appends a root "/" that callers concatenate onto
   // (`${API_URL}/login/signin`), which would produce a "//" path.
   return url.toString().replace(/\/$/, "");
 }
 
-/** `location.hostname` in the browser; undefined outside one. */
-const PAGE_HOST = typeof window === "undefined" ? undefined : window.location.hostname;
+/** `window.location` in the browser; undefined outside one. */
+const PAGE = typeof window === "undefined" ? undefined : window.location;
 
 // REST API (mmar-server).
 // No trailing slash: callers build URLs as `${API_URL}/metamodel/...`.
 export const API_URL: string = resolveBackendUrl(
   import.meta.env.VITE_API_URL ?? "http://localhost:8000",
-  PAGE_HOST,
+  PAGE,
+  API_PROXY_PATH,
 );
 
 // WebSocket sync server (mmar-sync-server) for real-time collaboration (yjs).
 export const SYNC_URL: string = resolveBackendUrl(
   import.meta.env.VITE_SYNC_URL ?? "ws://localhost:8060",
-  PAGE_HOST,
+  PAGE,
+  SYNC_PROXY_PATH,
 );
 
 // Optional dev-only sign-in autofill: when set, the sign-in dialog seeds its fields
