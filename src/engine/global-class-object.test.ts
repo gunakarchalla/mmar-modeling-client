@@ -11,13 +11,14 @@ import { describe, it, expect, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   files: new Map<string, [unknown, string]>([["file-1", [{}, "data:image/png;base64,FILE"]]]),
+  globalObject: { selectedTab: 0, tabContext: [] as unknown[] },
 }));
 
-vi.mock("@/engine/global-definition", () => ({ globalObject: {} }));
+vi.mock("@/engine/global-definition", () => ({ globalObject: mocks.globalObject }));
 vi.mock("@/resources/services/logger", () => ({ logger: { log: vi.fn(), notify: vi.fn(), error: vi.fn() } }));
 vi.mock("@/resources/services/meta-utility", () => ({ metaUtility: { Files: mocks.files } }));
 
-import { globalClassObject } from "./global-class-object";
+import { globalClassObject, GlobalClassObject } from "./global-class-object";
 
 describe("globalClassObject.getIcon", () => {
   it("prefers an inline icon over the map", async () => {
@@ -39,3 +40,40 @@ describe("globalClassObject.getIcon", () => {
     expect(await globalClassObject.getIcon("async function vizRep(gc) {}")).toBe("");
   });
 });
+
+// The palette's lists, rebuilt for the open tab's scene type on every scene open and tab
+// switch. They used to grow with each one, behind the previous scene types' classes.
+describe("globalClassObject.initClasses", () => {
+  const bpmn = { classes: [{ uuid: "bpmn-task", name: "Task", geometry: "bpmn" }, { uuid: "bpmn-start", name: "Start Event", geometry: "s" }] };
+  const game = { classes: [{ uuid: "game-task", name: "Task", geometry: "game" }] };
+  const open = (palette: GlobalClassObject, sceneType: unknown) => {
+    mocks.globalObject.tabContext = [{ sceneType }];
+    palette.initClasses();
+  };
+
+  it("holds only the open scene type's classes, in the same arrays", () => {
+    const palette = new GlobalClassObject();
+    const uuids = palette.classUUID;
+    open(palette, bpmn);
+    open(palette, game);
+    open(palette, game);
+
+    expect(palette.classUUID).toEqual(["game-task"]);
+    expect(palette.classNames).toEqual(["Task"]);
+    expect(palette.classGeometry).toEqual([JSON.stringify("game")]);
+    expect(palette.classUUID).toBe(uuids);
+  });
+
+  it("disarms a class the newly shown scene type does not have, and keeps one it has", () => {
+    const palette = new GlobalClassObject();
+    open(palette, bpmn);
+    palette.setSelectedClassByUUID("bpmn-task");
+    open(palette, bpmn);
+    expect(palette.getSelectedClassUUID()).toBe("bpmn-task");
+
+    open(palette, game);
+    expect(palette.getSelectedClassUUID()).toBe("");
+    expect(palette.getSelectedClass()).toBe("");
+  });
+});
+

@@ -13,8 +13,15 @@ export class GlobalRelationclassObject {
   relationClassUUID: UUID[];
   relationClassNames: string[];
   relationClassGeometry: string[];
+  /** The armed relation class's name, for messages; the uuid below is what identifies it. */
   selectedRelationClass: string;
   relationclassInstanceInCreation!: RelationclassInstance;
+
+  /**
+   * The armed relation class. Kept by uuid, not looked up by name: two scene types can
+   * each have a relation class of the same name (BPMN's "Sequence Flow" and another's).
+   */
+  private selectedRelationClassUUID: UUID;
 
   private globalObjectInstance = globalObject;
   private logger = logger;
@@ -23,17 +30,31 @@ export class GlobalRelationclassObject {
     this.relationClassNames = [];
     this.relationClassGeometry = [];
     this.selectedRelationClass = "";
+    this.selectedRelationClassUUID = "";
     this.relationClassUUID = [];
   }
 
+  /**
+   * Point the palette at the open tab's scene type. Called on every scene open and tab
+   * switch, so its relation classes replace whatever the lists held before instead of
+   * piling up behind another scene type's. A relation class armed in another scene type,
+   * which this one does not have, is disarmed.
+   */
   initRelationClasses() {
     const tabContext = this.globalObjectInstance.tabContext[this.globalObjectInstance.selectedTab];
     const tabContextClasses = tabContext["sceneType"].relationclasses;
-    //for each class
+    // Emptied in place: whoever holds the lists keeps the same arrays.
+    this.relationClassNames.length = 0;
+    this.relationClassGeometry.length = 0;
+    this.relationClassUUID.length = 0;
     for (const element of tabContextClasses) {
       this.relationClassNames.push(element.name);
       this.relationClassGeometry.push(JSON.stringify(element.geometry));
       this.relationClassUUID.push(element.uuid);
+    }
+    if (this.selectedRelationClassUUID && !this.relationClassUUID.includes(this.selectedRelationClassUUID)) {
+      this.selectedRelationClass = "";
+      this.selectedRelationClassUUID = "";
     }
   }
 
@@ -49,13 +70,13 @@ export class GlobalRelationclassObject {
   setSelectedRelationClassByUUID(theUUID: string) {
     const index = this.relationClassUUID.findIndex((uuid) => uuid === theUUID);
     this.selectedRelationClass = this.relationClassNames[index];
+    this.selectedRelationClassUUID = this.relationClassUUID[index];
     this.onObjectChange();
   }
 
-  //get selected relationclass uuid
+  /** The armed relation class's uuid. */
   getSelectedRelationClassUUID() {
-    const index = this.relationClassNames.findIndex((name) => name === this.selectedRelationClass);
-    return this.relationClassUUID[index];
+    return this.selectedRelationClassUUID;
   }
 }
 
