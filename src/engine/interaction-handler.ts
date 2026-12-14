@@ -498,10 +498,9 @@ function pointerIdOf(event: MouseEvent): number {
     //array with objects, that intersect with the ray (dragObjects)
     this.intersects = await this.globalObjectInstance.raycaster.intersectObjects(this.objects, false); //false to only test on parent object
 
-    //if left click
-    //index of relationclass dropdown
-    const selectedRelationclass = this.globalRelationclassObject.getSelectedRelationClass();
-    const index: number = this.globalRelationclassObject.relationClassNames.indexOf(selectedRelationclass);
+    // The armed relation class's place in the palette lists, by uuid: two scene types may
+    // each have a relation class of the same name.
+    const index: number = this.globalRelationclassObject.relationClassUUID.indexOf(this.globalRelationclassObject.getSelectedRelationClassUUID());
 
     //this is the string that is stored in the metamodel
     //at the init we load all the strings of the according classes to the classObject

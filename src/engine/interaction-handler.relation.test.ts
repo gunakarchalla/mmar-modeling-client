@@ -42,6 +42,8 @@ const mocks = vi.hoisted(() => ({
   },
   globalRelationclassObject: {
     getSelectedRelationClass: vi.fn(() => "Flow"),
+    // The armed relation class, as the palette keeps it: by uuid.
+    getSelectedRelationClassUUID: vi.fn((): string => mocks.globalRelationclassObject.relationClassUUID[0]),
     relationClassNames: ["Flow"],
     relationClassGeometry: ["async function vizRep(gc) {}"],
     relationClassUUID: [] as string[],

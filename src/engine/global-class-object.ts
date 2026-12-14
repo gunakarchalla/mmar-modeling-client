@@ -31,14 +31,27 @@ export class GlobalClassObject {
     this.classUUID = [];
   }
 
+  /**
+   * Point the palette at the open tab's scene type. Called on every scene open and tab
+   * switch, so its classes replace whatever the lists held before instead of piling up
+   * behind another scene type's. A class armed in another scene type, which this one does
+   * not have, is disarmed, so it cannot be drawn into this scene.
+   */
   initClasses() {
     const tabContext = this.globalObjectInstance.tabContext[this.globalObjectInstance.selectedTab];
     const tabContextClasses = tabContext["sceneType"].classes;
-    //for each class
+    // Emptied in place: whoever holds the lists keeps the same arrays.
+    this.classNames.length = 0;
+    this.classGeometry.length = 0;
+    this.classUUID.length = 0;
     for (const element of tabContextClasses) {
       this.classNames.push(element.name);
       this.classGeometry.push(JSON.stringify(element.geometry));
       this.classUUID.push(element.uuid);
+    }
+    if (this.selectedClassUUID && !this.classUUID.includes(this.selectedClassUUID)) {
+      this.selectedClass = "";
+      this.selectedClassUUID = "";
     }
   }
 
