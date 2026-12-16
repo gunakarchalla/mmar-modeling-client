@@ -22,7 +22,10 @@ const mocks = vi.hoisted(() => ({
     checkIfSceneInstance: vi.fn(() => true),
     createTabContextSceneInstance: vi.fn(async () => ({ isShared: false })),
   },
-  persistencyHandler: { loadPersistedModel: vi.fn(async () => undefined) },
+  persistencyHandler: {
+    loadPersistedModel: vi.fn(async () => undefined),
+    persistSceneInstanceToDB: vi.fn(async () => undefined),
+  },
   duplicateSceneInstance: vi.fn((_source: unknown, name: string) => ({
     uuid: "si-copy",
     name,
@@ -56,6 +59,8 @@ const SCENE = { uuid: "si-1", name: "My Scene", uuid_scene_type: "st-1" };
 beforeEach(() => {
   vi.clearAllMocks();
   cleanup();
+  // The app's default; the test that needs it off says so.
+  mocks.globalObject.autoSave = true;
   const dialogs = useUiStore.getState().dialogs;
   useUiStore.setState({
     dialogs: Object.fromEntries(Object.keys(dialogs).map((n) => [n, false])) as typeof dialogs,
@@ -106,5 +111,35 @@ describe("CopySceneDialog", () => {
     expect((source as { uuid: string }).uuid).toBe("si-1");
     expect(name).toBe("Renamed Copy");
     await waitFor(() => expect(useUiStore.getState().dialogs.copyScene).toBe(false));
+  });
+
+  // Building the copy marks nothing as changed, so the 5 s auto-save never saw it: the
+  // copy lived only in its tab and was gone after a reload.
+  it("saves the copy to the server once it is the active tab", async () => {
+    openPrefilled();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Copy SceneInstance" }));
+
+    await waitFor(() => expect(useUiStore.getState().dialogs.copyScene).toBe(false));
+    const persist = mocks.persistencyHandler.persistSceneInstanceToDB;
+    expect(persist).toHaveBeenCalledTimes(1);
+    // The save goes to the active tab, so it must come after the copy's tab was made
+    // and its instances loaded, or it would save the scene the user came from.
+    const [tabCreated] = mocks.instanceUtility.createTabContextSceneInstance.mock.invocationCallOrder;
+    const [modelLoaded] = mocks.persistencyHandler.loadPersistedModel.mock.invocationCallOrder;
+    const [saved] = persist.mock.invocationCallOrder;
+    expect(saved).toBeGreaterThan(tabCreated);
+    expect(saved).toBeGreaterThan(modelLoaded);
+  });
+
+  it("leaves the copy unsaved while auto-save is off, as a new scene is", async () => {
+    mocks.globalObject.autoSave = false;
+    openPrefilled();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Copy SceneInstance" }));
+
+    await waitFor(() => expect(useUiStore.getState().dialogs.copyScene).toBe(false));
+    expect(mocks.duplicateSceneInstance).toHaveBeenCalled();
+    expect(mocks.persistencyHandler.persistSceneInstanceToDB).not.toHaveBeenCalled();
   });
 });
