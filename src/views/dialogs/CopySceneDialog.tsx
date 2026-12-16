@@ -10,7 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import type { SceneInstance } from "@gds";
-import { globalClassObject, globalRelationclassObject, sceneInitiator } from "@/engine";
+import { globalObject, globalClassObject, globalRelationclassObject, sceneInitiator } from "@/engine";
 import { hybridAlgorithmsService } from "@/engine/hybrid-algorithms/hybrid-algorithms-service";
 import { historyService } from "@/resources/services/history-service";
 import { instanceUtility } from "@/resources/services/instance-utility";
@@ -34,6 +34,12 @@ import { duplicateSceneInstance } from "@/views/dialogs/copySceneModel";
 // a list of names. Arriving from a right-click on the scene itself skips all of that —
 // the tree node handed over is already hydrated, which is exactly what
 // duplicateSceneInstance needs.
+//
+// The copy is saved as soon as it is built, as CreateNewSceneDialog saves a new scene,
+// so it exists on the server, not only in its tab. Anyone who can see a scene can
+// duplicate it: the save is the server's PATCH upsert, which creates the scene with a
+// single access row, read, edit and delete for the user who saved it. The original's
+// access list is not copied. Administrators still reach it, as they reach every scene.
 interface Payload {
   sceneInstance?: SceneInstance;
 }
@@ -75,6 +81,15 @@ export default function CopySceneDialog() {
       //check hybrid algorithms -> specifically for reference attributes --> we do not
       // No attribute instance: this is a whole-scene pass, not a single-value change.
       await hybridAlgorithmsService.checkHybridAlgorithms(null, newSceneInstance.class_instances);
+
+      // Save the copy now. Building it marks nothing as changed, so the auto-save loop
+      // would not pick it up: the copy would vanish on the next reload unless it had been
+      // edited first. The save goes to the active tab, which is the copy's from
+      // createTabContextSceneInstance on, while this modal dialog is still open. With
+      // auto-save off it waits for the user to save, as a new scene does.
+      if (globalObject.autoSave) {
+        await persistencyHandler.persistSceneInstanceToDB();
+      }
 
       // Undo floor for the new tab: the duplicate as it was just built.
       historyService.initScene(newSceneInstance);
